@@ -29,7 +29,7 @@ export function deleteTemplate(code: string) {
 }
 
 export function getTemplateDetail(code: string) {
-  return get<RuleTemplateDetail>(`/knowledge/extract-rule/templates/${code}/items`)
+  return get<RuleTemplateDetail>(`/knowledge/extract-rule/templates/${code}/detail`)
 }
 
 export function addRuleItem(data: RuleItemCreateReq) {

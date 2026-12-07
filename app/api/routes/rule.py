@@ -90,6 +90,15 @@ def delete_rule_template(
 # ---------------------------------------------------------------------------
 # 规则明细
 # ---------------------------------------------------------------------------
+@router.get("/templates/{code}/detail", response_model=ApiResponse[RuleTemplateDetailResp])
+def get_rule_template_detail(
+    code: str,
+) -> ApiResponse[RuleTemplateDetailResp]:
+    """模板详情（模板信息 + 规则项列表，按 sort_order 升序）。"""
+    detail = _service().get_template_detail(code)
+    return ApiResponse.ok(detail)
+
+
 @router.get("/templates/{code}/items", response_model=ApiResponse[list[RuleItemResp]])
 def get_rule_template_items(
     code: str,

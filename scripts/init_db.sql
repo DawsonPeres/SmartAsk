@@ -422,12 +422,16 @@ CREATE TABLE IF NOT EXISTS `extract_rule_template` (
 CREATE TABLE IF NOT EXISTS `extract_rule_item` (
     `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
     `template_code`   VARCHAR(64)  NOT NULL COMMENT '所属模板编码',
-    `entity_type`     VARCHAR(128) NOT NULL COMMENT '抽取要素（实体类型）',
-    `attr_name`       VARCHAR(128) DEFAULT NULL COMMENT '属性名',
-    `rule_text`       TEXT         COMMENT '抽取规则',
+    `link_code`       VARCHAR(64)  DEFAULT NULL COMMENT '所属schema链路编码',
+    `link_name`       VARCHAR(255) DEFAULT NULL COMMENT 'schema链路名称',
+    `entity_type`     VARCHAR(128) NOT NULL COMMENT '抽取要素（实体类型名称）',
+    `entity_type_code` VARCHAR(64) DEFAULT NULL COMMENT '关联schema实体类型编码',
+    `attr_name`       VARCHAR(128) DEFAULT NULL COMMENT '属性名（为空表示实体本身级规则）',
+    `rule_text`       TEXT         COMMENT '抽取规则（regex-正则/prompt-提示词/image-图片说明）',
     `new_rule_text`   TEXT         COMMENT '新的抽取规则',
     `supplement_rule` TEXT         COMMENT '补充抽取规则',
-    `process_mode`    VARCHAR(64)  DEFAULT NULL COMMENT '处理方式',
+    `process_mode`    VARCHAR(64)  DEFAULT NULL COMMENT '处理方式（兼容旧字段）',
+    `rule_type`       VARCHAR(32)  DEFAULT 'prompt' COMMENT '规则类型 regex-正则匹配 prompt-模型提示词 image-图片',
     `sample_text`     TEXT         COMMENT '案例文本/抽取样例',
     `sort_order`      INT          NOT NULL DEFAULT 0 COMMENT '排序号',
     `status`          INT          NOT NULL DEFAULT 1 COMMENT '状态 1-启用 0-停用',
@@ -437,5 +441,6 @@ CREATE TABLE IF NOT EXISTS `extract_rule_item` (
     `update_at`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `is_deleted`      INT          NOT NULL DEFAULT 0 COMMENT '逻辑删除标记 0-正常 1-已删除',
     PRIMARY KEY (`id`),
-    KEY `idx_rule_template_code` (`template_code`)
+    KEY `idx_rule_template_code` (`template_code`),
+    KEY `idx_extract_rule_item_link` (`link_code`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '抽取规则明细';

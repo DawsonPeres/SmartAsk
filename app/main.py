@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import api_router
-from app.core.config import settings
+from app.core.config import PROJECT_ROOT, settings
 from app.core.exceptions import SmartAskError
 from app.core.logging import configure_logging, get_logger
 
@@ -40,6 +42,11 @@ def create_app() -> FastAPI:
             status_code=500,
             content={"code": 10003, "data": None, "message": "服务内部错误"},
         )
+
+    # 挂载上传文件静态访问：/static/upload/<object_name>
+    upload_dir = Path(settings.upload_dir).resolve()
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/static/upload", StaticFiles(directory=upload_dir), name="upload")
 
     app.include_router(api_router)
 

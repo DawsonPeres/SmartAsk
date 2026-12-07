@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 from typing import Any
 
+from app.connectors.local_storage import local_storage_client
 from app.connectors.mineru import mineru_client
 from app.connectors.mysql import SessionLocal
 from app.connectors.redis import get_redis
@@ -43,22 +43,13 @@ class ParseService:
         # 2) 取文件记录并下载
         record = self._get_file(file_id)
         object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or '')[1].lower()}"
-        tmp_path = ""
         try:
-            with tempfile.NamedTemporaryFile(delete=False) as tmp:
-                tmp_path = tmp.name
-            minio_client.download_file(object_name, tmp_path)
-            result: dict[str, Any] = mineru_client.parse_document(tmp_path)
+            local_path = local_storage_client.resolve_local_path(object_name)
+            result: dict[str, Any] = mineru_client.parse_document(local_path)
         except SmartAskError:
             raise
         except OSError as exc:
             raise SmartAskError(detail=f"解析文件下载失败: {exc}") from exc
-        finally:
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
 
         # 3) 暂存结果
         if redis is not None:

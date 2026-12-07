@@ -6,6 +6,19 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 
+RULE_TYPES = ("regex", "prompt", "image")
+
+
+def _validate_rule_type(value: str | None) -> str | None:
+    """校验规则类型，非法值抛 ValueError。"""
+    if value is None:
+        return None
+    v = str(value).strip()
+    if v and v not in RULE_TYPES:
+        raise ValueError(f"rule_type 只能为 regex/prompt/image，当前: {v}")
+    return v or None
+
+
 class RuleTemplateCreateReq(BaseModel):
     """创建抽取规则模板请求。"""
 
@@ -41,13 +54,20 @@ class RuleItemCreateReq(BaseModel):
     link_code: str | None = Field(default=None, description="所属 schema 链路编码")
     link_name: str | None = Field(default=None, description="schema 链路名称")
     entity_type: str = Field(description="抽取要素（实体类型）")
+    entity_type_code: str | None = Field(default=None, description="关联 schema 实体类型编码")
     attr_name: str | None = Field(default=None, description="属性名")
     rule_text: str | None = Field(default=None, description="抽取规则")
     new_rule_text: str | None = Field(default=None, description="新的抽取规则")
     supplement_rule: str | None = Field(default=None, description="补充抽取规则")
     process_mode: str | None = Field(default=None, description="处理方式")
+    rule_type: str | None = Field(default=None, description="规则类型 regex/prompt/image")
     sample_text: str | None = Field(default=None, description="案例文本/抽取样例")
     sort_order: int = Field(default=0, description="排序号")
+
+    @property
+    def rule_type_validated(self) -> str | None:
+        """返回校验后的 rule_type。"""
+        return _validate_rule_type(self.rule_type)
 
 
 class RuleItemUpdateReq(BaseModel):
@@ -56,14 +76,21 @@ class RuleItemUpdateReq(BaseModel):
     link_code: str | None = Field(default=None, description="所属 schema 链路编码")
     link_name: str | None = Field(default=None, description="schema 链路名称")
     entity_type: str | None = Field(default=None, description="抽取要素（实体类型）")
+    entity_type_code: str | None = Field(default=None, description="关联 schema 实体类型编码")
     attr_name: str | None = Field(default=None, description="属性名")
     rule_text: str | None = Field(default=None, description="抽取规则")
     new_rule_text: str | None = Field(default=None, description="新的抽取规则")
     supplement_rule: str | None = Field(default=None, description="补充抽取规则")
     process_mode: str | None = Field(default=None, description="处理方式")
+    rule_type: str | None = Field(default=None, description="规则类型 regex/prompt/image")
     sample_text: str | None = Field(default=None, description="案例文本/抽取样例")
     sort_order: int | None = Field(default=None, description="排序号")
     status: int | None = Field(default=None, ge=0, le=1, description="状态 1-启用 0-停用")
+
+    @property
+    def rule_type_validated(self) -> str | None:
+        """返回校验后的 rule_type。"""
+        return _validate_rule_type(self.rule_type)
 
 
 class RuleItemResp(BaseModel):
@@ -74,11 +101,13 @@ class RuleItemResp(BaseModel):
     link_code: str | None = Field(default=None, description="所属 schema 链路编码")
     link_name: str | None = Field(default=None, description="schema 链路名称")
     entity_type: str = Field(description="抽取要素（实体类型）")
+    entity_type_code: str | None = Field(default=None, description="关联 schema 实体类型编码")
     attr_name: str | None = Field(default=None, description="属性名")
     rule_text: str | None = Field(default=None, description="抽取规则")
     new_rule_text: str | None = Field(default=None, description="新的抽取规则")
     supplement_rule: str | None = Field(default=None, description="补充抽取规则")
     process_mode: str | None = Field(default=None, description="处理方式")
+    rule_type: str | None = Field(default=None, description="规则类型 regex/prompt/image")
     sample_text: str | None = Field(default=None, description="案例文本/抽取样例")
     sort_order: int = Field(description="排序号")
     status: int = Field(description="状态 1-启用 0-停用")

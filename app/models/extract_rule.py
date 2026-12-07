@@ -81,17 +81,22 @@ class ExtractRuleItem(Base, BaseEntity):
     entity_type: Mapped[str] = mapped_column(
         String(128),
         nullable=False,
-        comment="抽取要素（实体类型）",
+        comment="抽取要素（实体类型名称，与 schema 实体 type_name 一致）",
+    )
+    entity_type_code: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="关联 schema 实体类型编码（type_code）",
     )
     attr_name: Mapped[str | None] = mapped_column(
         String(128),
         nullable=True,
-        comment="属性名",
+        comment="属性名（为空表示实体本身级规则）",
     )
     rule_text: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
-        comment="抽取规则",
+        comment="抽取规则（regex-正则表达式 / prompt-提示词文本 / image-图片说明）",
     )
     new_rule_text: Mapped[str | None] = mapped_column(
         Text,
@@ -106,7 +111,14 @@ class ExtractRuleItem(Base, BaseEntity):
     process_mode: Mapped[str | None] = mapped_column(
         String(64),
         nullable=True,
-        comment="处理方式",
+        comment="处理方式（兼容旧字段）",
+    )
+    rule_type: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        default="prompt",
+        server_default=text("'prompt'"),
+        comment="规则类型 regex-正则匹配 prompt-模型提示词 image-图片",
     )
     sample_text: Mapped[str | None] = mapped_column(
         Text,

@@ -141,8 +141,11 @@ def download_file(
     data = FileService().download(file_id)
     info = FileService().get(file_id)
     file_name = info.original_name or info.file_name
+    # 中文文件名需 URL 编码后放入 Content-Disposition（HTTP 头仅支持 ASCII）
+    from urllib.parse import quote
+    encoded_name = quote(file_name)
     headers = {
-        "Content-Disposition": f"attachment; filename*=UTF-8''{file_name}",
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
     }
     return StreamingResponse(
         iter([data]),

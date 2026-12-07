@@ -10,7 +10,7 @@ from app.connectors.mysql import SessionLocal
 from app.core.exceptions import InvalidParamsError, NotFoundError, SmartAskError
 from app.core.logging import get_logger
 from app.models.extract_rule import ExtractRuleItem, ExtractRuleTemplate
-from app.models.graph_schema import GraphSchemaLink
+from app.models.graph_schema import GraphEntityType, GraphSchemaLink
 
 logger = get_logger("services.rule")
 
@@ -22,6 +22,7 @@ XLSX_COLUMN_MAP: dict[str, str] = {
     "新的抽取规则": "new_rule_text",
     "补充抽取规则": "supplement_rule",
     "处理方式": "process_mode",
+    "规则类型": "rule_type",
     "案例文本": "sample_text",
     "抽取样例": "sample_text",
 }
@@ -184,7 +185,8 @@ class RuleService:
     # ---------------- 规则项 CRUD ----------------
 
     def add_item(self, req: Any) -> dict[str, Any]:
-        """新增规则项。所属模板必须存在且启用；link_code 存在时校验链路有效。
+        """新增规则项。所属模板必须存在且启用；link_code 存在时校验链路有效；
+        entity_type_code 存在时校验 schema 实体有效。
 
         返回规则项 dict。
         """
@@ -202,16 +204,22 @@ class RuleService:
             link_name = str((req.link_name or "")).strip() or None
             if link_code:
                 self._validate_link(db, link_code)
+            entity_type_code = str((req.entity_type_code or "")).strip() or None
+            if entity_type_code:
+                entity_type = self._resolve_entity_type(db, entity_type_code, entity_type)
+            rule_type = self._validate_rule_type_value(getattr(req, "rule_type", None))
             item = ExtractRuleItem(
                 template_code=code,
                 link_code=link_code,
                 link_name=link_name,
                 entity_type=entity_type,
+                entity_type_code=entity_type_code,
                 attr_name=req.attr_name,
                 rule_text=req.rule_text,
                 new_rule_text=req.new_rule_text,
                 supplement_rule=req.supplement_rule,
                 process_mode=req.process_mode,
+                rule_type=rule_type,
                 sample_text=req.sample_text,
                 sort_order=int(req.sort_order or 0),
                 status=1,
@@ -259,6 +267,20 @@ class RuleService:
             if "link_name" in data:
                 value = str(data["link_name"] or "").strip() or None
                 item.link_name = value
+            if "entity_type_code" in data:
+                value = str(data["entity_type_code"] or "").strip() or None
+                if value:
+                    item.entity_type = self._resolve_entity_type(
+                        db, value, item.entity_type,
+                    )
+                item.entity_type_code = value
+            if "entity_type" in data and data["entity_type"] is not None:
+                value = str(data["entity_type"]).strip()
+                if not value:
+                    raise InvalidParamsError("entity_type 不能为空")
+                item.entity_type = value
+            if "rule_type" in data:
+                item.rule_type = self._validate_rule_type_value(data["rule_type"])
             if "sort_order" in data and data["sort_order"] is not None:
                 item.sort_order = int(data["sort_order"])
             if "status" in data and data["status"] is not None:
@@ -444,17 +466,48 @@ class RuleService:
             "link_code": item.link_code,
             "link_name": item.link_name,
             "entity_type": item.entity_type,
+            "entity_type_code": item.entity_type_code,
             "attr_name": item.attr_name,
             "rule_text": item.rule_text,
             "new_rule_text": item.new_rule_text,
             "supplement_rule": item.supplement_rule,
             "process_mode": item.process_mode,
+            "rule_type": item.rule_type,
             "sample_text": item.sample_text,
             "sort_order": item.sort_order,
             "status": item.status,
             "create_at": item.create_at,
             "update_at": item.update_at,
         }
+
+    def _validate_rule_type_value(self, value: Any) -> str | None:
+        """校验规则类型（regex/prompt/image），非法抛 InvalidParamsError。"""
+        if value is None:
+            return None
+        v = str(value).strip()
+        if v and v not in ("regex", "prompt", "image"):
+            raise InvalidParamsError(f"rule_type 只能为 regex/prompt/image，当前: {v}")
+        return v or None
+
+    def _resolve_entity_type(
+        self,
+        db: Any,
+        entity_type_code: str,
+        fallback: str,
+    ) -> str:
+        """按 schema 实体编码解析实体中文名；实体不存在抛 InvalidParamsError。
+
+        返回实体 type_name（中文名）；无法解析时返回 fallback。
+        """
+        entity = db.scalar(
+            select(GraphEntityType).where(
+                GraphEntityType.type_code == entity_type_code,
+                GraphEntityType.is_deleted == 0,
+            ),
+        )
+        if entity is None:
+            raise InvalidParamsError(f"schema 实体类型不存在: {entity_type_code}")
+        return entity.type_name
 
     def _validate_link(self, db: Any, link_code: str) -> None:
         """校验链路存在且启用，不存在抛 InvalidParamsError。"""
@@ -535,6 +588,7 @@ class RuleService:
                     existing_item.new_rule_text = self._clean_optional(row.get("new_rule_text"))
                     existing_item.supplement_rule = self._clean_optional(row.get("supplement_rule"))
                     existing_item.process_mode = self._clean_optional(row.get("process_mode"))
+                    existing_item.rule_type = self._validate_rule_type_value(row.get("rule_type"))
                     existing_item.sample_text = self._clean_optional(row.get("sample_text"))
                     if "sort_order" in row and row.get("sort_order") is not None:
                         try:
@@ -551,6 +605,7 @@ class RuleService:
                     new_rule_text=self._clean_optional(row.get("new_rule_text")),
                     supplement_rule=self._clean_optional(row.get("supplement_rule")),
                     process_mode=self._clean_optional(row.get("process_mode")),
+                    rule_type=self._validate_rule_type_value(row.get("rule_type")),
                     sample_text=self._clean_optional(row.get("sample_text")),
                     sort_order=self._to_int(row.get("sort_order"), 0),
                     status=1,

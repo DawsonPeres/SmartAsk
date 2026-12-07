@@ -28,11 +28,13 @@ export interface RuleItemResp {
   link_code?: string | null
   link_name?: string | null
   entity_type: string
+  entity_type_code?: string | null
   attr_name?: string | null
   rule_text?: string | null
   new_rule_text?: string | null
   supplement_rule?: string | null
   process_mode?: string | null
+  rule_type?: string | null
   sample_text?: string | null
   sort_order: number
   status: number
@@ -45,11 +47,13 @@ export interface RuleItemCreateReq {
   link_code?: string | null
   link_name?: string | null
   entity_type: string
+  entity_type_code?: string | null
   attr_name?: string | null
   rule_text?: string | null
   new_rule_text?: string | null
   supplement_rule?: string | null
   process_mode?: string | null
+  rule_type?: string | null
   sample_text?: string | null
   sort_order?: number
 }
@@ -58,11 +62,13 @@ export interface RuleItemUpdateReq {
   link_code?: string | null
   link_name?: string | null
   entity_type?: string | null
+  entity_type_code?: string | null
   attr_name?: string | null
   rule_text?: string | null
   new_rule_text?: string | null
   supplement_rule?: string | null
   process_mode?: string | null
+  rule_type?: string | null
   sample_text?: string | null
   sort_order?: number | null
   status?: number | null

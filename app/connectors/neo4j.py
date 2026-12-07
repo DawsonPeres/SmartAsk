@@ -28,6 +28,9 @@ class Neo4jClient:
                 self._driver = GraphDatabase.driver(
                     settings.neo4j_uri,
                     auth=(settings.neo4j_username, settings.neo4j_password),
+                    # 关闭 WARNING 级通知（如「关系类型不存在」等噪音），
+                    # 避免空库/首次运行时刷屏日志；错误仍会抛出。
+                    notifications_min_severity="OFF",
                 )
             except Exception as exc:
                 logger.error("Neo4j driver 创建失败: %s", exc)

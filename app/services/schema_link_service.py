@@ -73,7 +73,11 @@ class SchemaLinkService:
         link_order: list[str],
         description: str | None = None,
     ) -> dict[str, Any]:
-        """创建链路。link_code 已存在抛 InvalidParamsError。"""
+        """创建链路。link_code 已存在抛 InvalidParamsError；
+        link_order 中的概念编码必须都存在（且未逻辑删除）。
+
+        返回链路 dict。
+        """
         code = str(link_code or "").strip()
         name = str(link_name or "").strip()
         if not code:
@@ -88,11 +92,12 @@ class SchemaLinkService:
             )
             if exist is not None:
                 raise InvalidParamsError(f"链路编码已存在: {code}")
+            order = self._validate_concept_codes(db, link_order)
             link = GraphSchemaLink(
                 link_code=code,
                 link_name=name,
                 description=description,
-                link_order=[str(x).strip() for x in link_order if str(x).strip()],
+                link_order=order,
                 status=1,
             )
             db.add(link)
@@ -108,7 +113,11 @@ class SchemaLinkService:
         description: str | None = None,
         status: int | None = None,
     ) -> dict[str, Any]:
-        """更新链路（字段均可选）。不存在抛 NotFoundError。"""
+        """更新链路（字段均可选）。不存在抛 NotFoundError；
+        link_order 中的概念编码必须都存在（且未逻辑删除）。
+
+        返回更新后的链路 dict。
+        """
         code = str(link_code or "").strip()
         if not code:
             raise InvalidParamsError("link_code 不能为空")
@@ -122,7 +131,7 @@ class SchemaLinkService:
             if link_order is not None:
                 if not link_order:
                     raise InvalidParamsError("link_order 不能为空")
-                link.link_order = [str(x).strip() for x in link_order if str(x).strip()]
+                link.link_order = self._validate_concept_codes(db, link_order)
             if description is not None:
                 link.description = description
             if status is not None:
@@ -158,6 +167,33 @@ class SchemaLinkService:
         if link is None:
             raise NotFoundError(f"链路不存在: {code}")
         return link
+
+    def _validate_concept_codes(self, db: Any, link_order: list[str]) -> list[str]:
+        """校验链路概念编码都存在且未逻辑删除，去重后返回清洗后的编码列表。
+
+        任一编码不存在抛 InvalidParamsError（带具体缺失编码提示）。
+        """
+        order = []
+        seen: set[str] = set()
+        for raw in link_order:
+            code = str(raw or "").strip()
+            if not code:
+                continue
+            if code in seen:
+                continue
+            entity = db.scalar(
+                select(GraphEntityType).where(
+                    GraphEntityType.type_code == code,
+                    GraphEntityType.is_deleted == 0,
+                ),
+            )
+            if entity is None:
+                raise InvalidParamsError(f"链路概念不存在或已停用: {code}")
+            seen.add(code)
+            order.append(code)
+        if not order:
+            raise InvalidParamsError("link_order 不能为空")
+        return order
 
     def _link_to_dict(self, link: GraphSchemaLink) -> dict[str, Any]:
         """链路 ORM -> dict。"""

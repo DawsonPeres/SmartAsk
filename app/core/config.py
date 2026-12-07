@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# 项目根目录（app/core/config.py -> 上两级）
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent.parent
 
 
 class Settings(BaseSettings):
@@ -28,12 +34,19 @@ class Settings(BaseSettings):
     # ===================== Redis =====================
     redis_url: str = Field(default="redis://127.0.0.1:6379/0")
 
-    # ===================== MinIO =====================
-    minio_endpoint: str = Field(default="10.73.188.11:9000")
-    minio_access_key: str = Field(default="chelianguser")
-    minio_secret_key: str = Field(default="chelianguser@359")
-    minio_bucket: str = Field(default="cheliangpython")
-    minio_secure: bool = Field(default=False)
+    # ===================== 本地文件存储（替代 MinIO） =====================
+    upload_dir: str = Field(
+        default=str(PROJECT_ROOT / "upload"),
+        description="本地文件存储目录（upload/，已 gitignore）",
+    )
+
+    def model_post_init(self, __context: object) -> None:
+        """将相对 upload_dir 解析为基于项目根目录的绝对路径。"""
+        raw = str(self.upload_dir or "").strip() or str(PROJECT_ROOT / "upload")
+        path = Path(raw)
+        if not path.is_absolute():
+            path = PROJECT_ROOT / path
+        self.upload_dir = str(path.resolve())
 
     # ===================== Neo4j =====================
     neo4j_uri: str = Field(default="bolt://127.0.0.1:7687")

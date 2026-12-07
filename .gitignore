@@ -9,3 +9,5 @@ venv/
 dist/
 build/
 .dsh/
+# 本地文件存储
+upload/

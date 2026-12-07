@@ -237,20 +237,27 @@ class PromptBuilder:
         return grouped
 
     def _rule_parts(self, rule: dict[str, Any]) -> str:
-        """拼接单条规则项的可读文本（rule_text + new_rule_text + supplement_rule + process_mode）。
+        """拼接单条规则项的可读文本（rule_type + rule_text + supplement_rule + process_mode）。
 
-        字段为空时省略；process_mode 作为「处理方式」前缀标注。
+        字段为空时省略；rule_type 作为规则类型前缀标注
+        （regex-正则匹配 / prompt-模型提示词 / image-图片，缺省按 prompt 处理）。
         """
         attr_name = str(rule.get("attr_name") or "").strip()
         parts: list[str] = []
         if attr_name:
             parts.append(f"属性[{attr_name}]")
+        rule_type = str(rule.get("rule_type") or "").strip() or "prompt"
+        rule_type_label = {
+            "regex": "正则匹配规则",
+            "prompt": "模型提示词规则",
+            "image": "图片抽取规则",
+        }.get(rule_type, "抽取规则")
         rule_text = str(rule.get("rule_text") or "").strip()
         new_rule_text = str(rule.get("new_rule_text") or "").strip()
         supplement_rule = str(rule.get("supplement_rule") or "").strip()
         process_mode = str(rule.get("process_mode") or "").strip()
         if rule_text:
-            parts.append(f"抽取规则：{rule_text}")
+            parts.append(f"{rule_type_label}：{rule_text}")
         if new_rule_text:
             parts.append(f"新的抽取规则：{new_rule_text}")
         if supplement_rule:

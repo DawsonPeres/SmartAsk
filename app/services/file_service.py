@@ -9,12 +9,11 @@ import hashlib
 import logging
 import mimetypes
 import os
-import tempfile
 from typing import Any
 
 from sqlalchemy import func, or_, select
 
-from app.connectors.minio import minio_client
+from app.connectors.local_storage import local_storage_client
 from app.connectors.mysql import SessionLocal
 from app.core.constants import FileStatus, FileType
 from app.core.exceptions import (
@@ -105,10 +104,10 @@ class FileService:
         knowledge_id: int | None = None,
         entity_id: str | None = None,
     ) -> FileInfo:
-        """上传文件到 MinIO 并落库 FileInfo。
+        """上传文件到本地 upload/ 目录并落库 FileInfo。
 
         流程：读取字节 -> MD5 去重 -> 生成 file_id -> 落库（uploading）->
-        MinIO 上传 -> 回写 file_url。MinIO 失败时状态置为 failed 并抛异常。
+        本地保存 -> 回写 file_url。保存失败时状态置为 failed 并抛异常。
         """
         if file is None:
             raise InvalidParamsError("上传文件不能为空")
@@ -146,14 +145,14 @@ class FileService:
             db.commit()
 
         try:
-            minio_client.ensure_bucket()
-            minio_client.upload_bytes(object_name, data, content_type)
+            local_storage_client.ensure_ready()
+            local_storage_client.save_bytes(object_name, data, content_type)
         except SmartAskError as exc:
             with SessionLocal() as db:
                 record = db.get(FileInfo, file_id)
                 if record is not None:
                     record.status = FileStatus.FAILED.value
-                    record.reason = f"MinIO 上传失败: {exc.detail}"
+                    record.reason = f"文件保存失败: {exc.detail}"
                     db.commit()
             raise SmartAskError(
                 ErrorCode.FILE_UPLOAD_FAILED,
@@ -164,7 +163,7 @@ class FileService:
             record = db.get(FileInfo, file_id)
             if record is None:
                 raise FileNotFoundError(f"文件不存在: {file_id}")
-            record.file_url = minio_client.get_presigned_url(object_name)
+            record.file_url = local_storage_client.resolve_url(object_name)
             db.commit()
             return record
 
@@ -263,13 +262,13 @@ class FileService:
                 record.status = FileStatus.FAILED.value
                 record.reason = "文件已删除"
                 deleted.append(file_id)
-                # best-effort 删除 MinIO 对象，失败仅记日志不阻断
+                # best-effort 删除本地文件，失败仅记日志不阻断
                 try:
                     if record.file_path:
-                        minio_client.delete_object(record.file_path)
+                        local_storage_client.delete_file(record.file_path)
                 except SmartAskError as exc:
                     logger.warning(
-                        "删除 MinIO 对象失败（忽略）: file_id=%s detail=%s",
+                        "删除本地文件失败（忽略）: file_id=%s detail=%s",
                         file_id,
                         exc.detail,
                     )
@@ -277,21 +276,13 @@ class FileService:
         return {"deleted": deleted, "total": len(deleted)}
 
     def download(self, file_id: str) -> bytes:
-        """从 MinIO 拉取文件原始字节（下载到临时文件后读取）。"""
+        """从本地 upload 目录读取文件原始字节。"""
         record = self.get(file_id)
         object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or '')[1].lower()}"
-        tmp_path = ""
         try:
-            with tempfile.NamedTemporaryFile(delete=False) as tmp:
-                tmp_path = tmp.name
-            minio_client.download_file(object_name, tmp_path)
-            with open(tmp_path, "rb") as f:
-                return f.read()
-        except OSError as exc:
-            raise SmartAskError(ErrorCode.INTERNAL_ERROR, f"下载文件失败: {exc}") from exc
-        finally:
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+            return local_storage_client.read_bytes(object_name)
+        except SmartAskError as exc:
+            raise SmartAskError(
+                ErrorCode.INTERNAL_ERROR,
+                f"下载文件失败: {exc.detail}",
+            ) from exc

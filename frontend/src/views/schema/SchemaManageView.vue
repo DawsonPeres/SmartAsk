@@ -128,6 +128,46 @@
           </div>
         </el-tab-pane>
 
+        <!-- 链路维护 -->
+        <el-tab-pane label="链路维护" name="link">
+          <div class="tab-toolbar">
+            <el-button type="primary" :icon="Plus" @click="openLinkDialog('create')">新增链路</el-button>
+          </div>
+          <el-table :data="links" v-loading="linkLoading" border>
+            <el-table-column prop="link_name" label="链路名称" min-width="130" />
+            <el-table-column prop="link_code" label="链路编码" min-width="140">
+              <template #default="{ row }">{{ row.link_code || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="链路顺序（概念）" min-width="280">
+              <template #default="{ row }">
+                <div class="link-order-tags">
+                  <template v-for="(code, idx) in row.link_order" :key="code">
+                    <span class="link-order-item">{{ codeName(code) }}</span>
+                    <span v-if="idx < row.link_order.length - 1" class="link-order-arrow">→</span>
+                  </template>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="description" label="说明" min-width="160">
+              <template #default="{ row }">
+                <span class="text-secondary">{{ row.description || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="80" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="140" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openLinkDialog('edit', row)">编辑</el-button>
+                <el-button link type="danger" size="small" @click="removeLink(row)">删除</el-button>
+              </template>
+            </el-table-column>
+            <template #empty><EmptyState description="暂无链路定义，点击右上角「新增链路」创建" /></template>
+          </el-table>
+        </el-tab-pane>
+
         <!-- 关系预览（类型级拓扑图） -->
         <el-tab-pane label="关系预览" name="preview">
           <div class="preview-toolbar">
@@ -265,6 +305,45 @@
       </template>
     </el-dialog>
 
+    <!-- 链路新增/编辑弹窗 -->
+    <el-dialog v-model="linkDialog.visible" :title="linkDialog.title" width="620px" destroy-on-close>
+      <el-form :model="linkForm" label-width="90px" @submit.prevent>
+        <el-form-item label="链路编码" required>
+          <el-input v-model="linkForm.link_code" placeholder="如：FAULT_CHAIN" maxlength="64" :disabled="linkDialog.mode === 'edit'" />
+        </el-form-item>
+        <el-form-item label="链路名称" required>
+          <el-input v-model="linkForm.link_name" placeholder="如：故障链路" maxlength="255" />
+        </el-form-item>
+        <el-form-item label="概念顺序" required>
+          <el-select
+            v-model="linkForm.link_order"
+            multiple
+            filterable
+            placeholder="从 schema 实体中选择链路概念（按选择顺序排列）"
+            style="width: 100%"
+          >
+            <el-option v-for="e in entityTypes" :key="e.type_code" :value="e.type_code" :label="e.type_name" />
+          </el-select>
+          <div class="link-order-hint" v-if="linkForm.link_order.length">
+            链路顺序：
+            <span class="link-order-tags">
+              <template v-for="(code, idx) in linkForm.link_order" :key="code">
+                <span class="link-order-item">{{ codeName(code) }}</span>
+                <span v-if="idx < linkForm.link_order.length - 1" class="link-order-arrow">→</span>
+              </template>
+            </span>
+          </div>
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="linkForm.description" type="textarea" :rows="2" placeholder="链路用途说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="linkDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="linkDialog.saving" @click="submitLinkDialog">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 执行迁移弹窗 -->
     <el-dialog v-model="migrateDialog.visible" title="执行 Schema 迁移" width="560px" destroy-on-close>
       <el-form label-width="90px" @submit.prevent>
@@ -308,8 +387,12 @@ import {
   listMappings,
   createMapping,
   migrateSchema,
+  listLinks,
+  createLink,
+  updateLink,
+  deleteLink,
 } from '@/api/schema'
-import type { EntityTypeResp, RelationTypeResp, SchemaMappingItem, AttributeDef } from '@/types/schema'
+import type { EntityTypeResp, RelationTypeResp, SchemaMappingItem, AttributeDef, LinkResp } from '@/types/schema'
 
 const NEO4J_TIP = 'Neo4j 实际标签，需先注册到数据库'
 
@@ -451,11 +534,14 @@ function destroySchemaGraph() {
 
 watch(activeTab, (v) => {
   if (v === 'preview') renderSchemaGraph()
+  if (v === 'mapping') loadMappings()
+  if (v === 'link') loadLinks()
 })
 
 async function loadAll() {
   await loadSchema()
   if (activeTab.value === 'mapping') loadMappings()
+  if (activeTab.value === 'link') loadLinks()
 }
 
 async function loadSchema() {
@@ -648,6 +734,112 @@ async function removeRelationType(row: RelationTypeResp) {
     await deleteRelationType(Number(row.relation_type_id))
     ElMessage.success('关系类型已删除')
     await loadSchema()
+  } catch (e) {
+    /* 已提示 */
+  }
+}
+
+/* ---------- 链路维护 ---------- */
+const links = ref<LinkResp[]>([])
+const linkLoading = ref(false)
+
+async function loadLinks() {
+  linkLoading.value = true
+  try {
+    const res = await listLinks()
+    links.value = res.links || []
+  } catch (e) {
+    links.value = []
+  } finally {
+    linkLoading.value = false
+  }
+}
+
+function codeName(code: string): string {
+  const e = entityTypes.value.find((t) => t.type_code === code)
+  return e ? e.type_name : code
+}
+
+const linkDialog = reactive({ visible: false, title: '新增链路', saving: false, mode: 'create' as 'create' | 'edit' })
+const linkForm = reactive<{ link_code: string; link_name: string; link_order: string[]; description: string }>({
+  link_code: '',
+  link_name: '',
+  link_order: [],
+  description: '',
+})
+
+function openLinkDialog(mode: 'create' | 'edit', row?: LinkResp) {
+  linkDialog.mode = mode
+  linkDialog.title = mode === 'create' ? '新增链路' : '编辑链路'
+  if (mode === 'create') {
+    linkForm.link_code = ''
+    linkForm.link_name = ''
+    linkForm.link_order = []
+    linkForm.description = ''
+  } else if (row) {
+    linkForm.link_code = row.link_code
+    linkForm.link_name = row.link_name
+    linkForm.link_order = [...(row.link_order || [])]
+    linkForm.description = row.description || ''
+  }
+  linkDialog.visible = true
+}
+
+async function submitLinkDialog() {
+  if (!linkForm.link_code.trim()) {
+    ElMessage.warning('请输入链路编码')
+    return
+  }
+  if (!linkForm.link_name.trim()) {
+    ElMessage.warning('请输入链路名称')
+    return
+  }
+  if (!linkForm.link_order.length) {
+    ElMessage.warning('请选择至少一个链路概念')
+    return
+  }
+  linkDialog.saving = true
+  try {
+    const payload = {
+      link_code: linkForm.link_code.trim(),
+      link_name: linkForm.link_name.trim(),
+      link_order: [...linkForm.link_order],
+      description: linkForm.description.trim() || null,
+    }
+    if (linkDialog.mode === 'create') {
+      await createLink(payload)
+      ElMessage.success('链路已新增')
+    } else {
+      await updateLink(linkForm.link_code.trim(), {
+        link_name: linkForm.link_name.trim(),
+        link_order: [...linkForm.link_order],
+        description: linkForm.description.trim() || null,
+      })
+      ElMessage.success('链路已更新')
+    }
+    linkDialog.visible = false
+    await loadLinks()
+  } catch (e) {
+    /* 已提示 */
+  } finally {
+    linkDialog.saving = false
+  }
+}
+
+async function removeLink(row: LinkResp) {
+  try {
+    await ElMessageBox.confirm('确定删除链路「' + row.link_name + '」吗？删除后规则配置中将不再显示该链路。', '删除链路', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch (e) {
+    return
+  }
+  try {
+    await deleteLink(row.link_code)
+    ElMessage.success('链路已删除')
+    await loadLinks()
   } catch (e) {
     /* 已提示 */
   }
@@ -864,5 +1056,30 @@ onUnmounted(() => {
   border-radius: 6px;
   overflow: hidden;
   background: #fafbfc;
+}
+.link-order-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  line-height: 1.6;
+}
+.link-order-item {
+  display: inline-block;
+  background: #ecf5ff;
+  color: #409eff;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12px;
+}
+.link-order-arrow {
+  color: #c0c4cc;
+  font-size: 12px;
+  margin: 0 2px;
+}
+.link-order-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
 }
 </style>
