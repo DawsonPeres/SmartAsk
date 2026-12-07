@@ -1,0 +1,95 @@
+"抽取规则配置化相关请求与响应模型。"
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class RuleTemplateCreateReq(BaseModel):
+    """创建抽取规则模板请求。"""
+
+    template_code: str = Field(description="模板编码（唯一）")
+    template_name: str = Field(description="模板名称")
+    description: str | None = Field(default=None, description="模板说明")
+
+
+class RuleTemplateUpdateReq(BaseModel):
+    """更新抽取规则模板请求（字段均可选）。"""
+
+    template_name: str | None = Field(default=None, description="模板名称")
+    description: str | None = Field(default=None, description="模板说明")
+    status: int | None = Field(default=None, ge=0, le=1, description="状态 1-启用 0-停用")
+
+
+class RuleTemplateResp(BaseModel):
+    """抽取规则模板响应。"""
+
+    template_code: str = Field(description="模板编码")
+    template_name: str = Field(description="模板名称")
+    description: str | None = Field(default=None, description="模板说明")
+    status: int = Field(description="状态 1-启用 0-停用")
+    version: int = Field(description="版本号")
+    create_at: datetime | None = Field(default=None, description="创建时间")
+    update_at: datetime | None = Field(default=None, description="更新时间")
+
+
+class RuleItemCreateReq(BaseModel):
+    """新增抽取规则项请求。"""
+
+    template_code: str = Field(description="所属模板编码")
+    entity_type: str = Field(description="抽取要素（实体类型）")
+    attr_name: str | None = Field(default=None, description="属性名")
+    rule_text: str | None = Field(default=None, description="抽取规则")
+    new_rule_text: str | None = Field(default=None, description="新的抽取规则")
+    supplement_rule: str | None = Field(default=None, description="补充抽取规则")
+    process_mode: str | None = Field(default=None, description="处理方式")
+    sample_text: str | None = Field(default=None, description="案例文本/抽取样例")
+    sort_order: int = Field(default=0, description="排序号")
+
+
+class RuleItemUpdateReq(BaseModel):
+    """更新抽取规则项请求（字段均可选）。"""
+
+    entity_type: str | None = Field(default=None, description="抽取要素（实体类型）")
+    attr_name: str | None = Field(default=None, description="属性名")
+    rule_text: str | None = Field(default=None, description="抽取规则")
+    new_rule_text: str | None = Field(default=None, description="新的抽取规则")
+    supplement_rule: str | None = Field(default=None, description="补充抽取规则")
+    process_mode: str | None = Field(default=None, description="处理方式")
+    sample_text: str | None = Field(default=None, description="案例文本/抽取样例")
+    sort_order: int | None = Field(default=None, description="排序号")
+    status: int | None = Field(default=None, ge=0, le=1, description="状态 1-启用 0-停用")
+
+
+class RuleItemResp(BaseModel):
+    """抽取规则项响应。"""
+
+    id: int = Field(description="规则项 ID")
+    template_code: str = Field(description="所属模板编码")
+    entity_type: str = Field(description="抽取要素（实体类型）")
+    attr_name: str | None = Field(default=None, description="属性名")
+    rule_text: str | None = Field(default=None, description="抽取规则")
+    new_rule_text: str | None = Field(default=None, description="新的抽取规则")
+    supplement_rule: str | None = Field(default=None, description="补充抽取规则")
+    process_mode: str | None = Field(default=None, description="处理方式")
+    sample_text: str | None = Field(default=None, description="案例文本/抽取样例")
+    sort_order: int = Field(description="排序号")
+    status: int = Field(description="状态 1-启用 0-停用")
+    create_at: datetime | None = Field(default=None, description="创建时间")
+    update_at: datetime | None = Field(default=None, description="更新时间")
+
+
+class RuleTemplateDetailResp(BaseModel):
+    """抽取规则模板详情响应（模板 + 规则项列表）。"""
+
+    template: RuleTemplateResp = Field(description="模板信息")
+    items: list[RuleItemResp] = Field(default_factory=list, description="规则项列表（按 sort_order 升序）")
+
+
+class RuleImportResp(BaseModel):
+    """xlsx 规则导入结果响应。"""
+
+    template_code: str = Field(description="模板编码")
+    imported_count: int = Field(description="导入/更新条数")
+    skipped_count: int = Field(description="跳过条数")

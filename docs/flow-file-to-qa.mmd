@@ -1,0 +1,57 @@
+flowchart TD
+    subgraph S1["📁 文件维护 (file.py / directory.py)"]
+        A1["上传文件<br/>POST /knowledge/file/upload<br/>MinIO 存储 + MySQL 元数据"] --> A2["文件校验<br/>SHA256 去重 / 类型 / 大小"]
+        A2 --> A3["目录管理<br/>POST /knowledge/directory<br/>目录树"]
+        A3 --> A4["文件列表/详情<br/>GET /knowledge/file/list"]
+    end
+
+    subgraph S2["✂️ 文档解析与切分 (parse_service / cut_service)"]
+        B1["文档解析<br/>MinerU 解析 + 版面重建<br/>(connectors/mineru.py)"] --> B2["文本清洗<br/>去页码/空白/重复行"]
+        B2 --> B3["案例切分<br/>按标题切分 + 切片摘要<br/>file_slice 暂存 (review_status=pending)"]
+        B3 --> B4["切分审核<br/>POST /knowledge/{docId}/cut/segments/review/approve"]
+        B4 --> B5["切分结果入库<br/>file_slice 表"]
+    end
+
+    subgraph S3["🧠 规则驱动抽取 (langextract + rule_service + prompt_builder)"]
+        C1["识别规则模板<br/>detect_template: 文件名含安监→安监报<br/>否则→案例规则"] --> C2["读取 MySQL 规则集<br/>extract_rule_template + extract_rule_item<br/>(rule_service.load_rule_set)"]
+        C2 --> C3["生成 langextract 三参数<br/>PromptBuilder: prompt_description<br/>+ output_schema + examples"]
+        C3 --> C4["langextract 抽取<br/>实体/关系/概念<br/>(connectors/langextract.py)"]
+        C4 --> C5["实体标准化 + 相似融合<br/>_merge_entities / _normalize_entity_name"]
+        C5 --> C6["抽取结果落库<br/>extraction_entity/attribute/relation/concept<br/>(review_status=pending)"]
+    end
+
+    subgraph S4["✅ 审核与整理 (review_service)"]
+        D1["抽取审核<br/>POST /knowledge/{docId}/extraction/review/approve<br/>approved / rejected"] --> D2["冲突检测<br/>conflicts / judgment_conflict<br/>相似实体人工裁决"]
+        D2 --> D3["关系维护<br/>PUT/DELETE extraction/relations<br/>修改三元组"]
+    end
+
+    subgraph S5["🗂️ 导出与入图 (csv_service / graph_import_service / neo4j_schema_service)"]
+        E1["CSV 导出<br/>POST /knowledge/export/csv<br/>实体/关系/切片"] --> E2["入图校验<br/>dedupe_check / conflict_check<br/>Schema 校验"]
+        E2 --> E3["写入 Neo4j<br/>graph_import_service.import_by_config<br/>实体/属性/关系 + 溯源链"]
+        E3 --> E4["Neo4j Schema 维护<br/>schema_manage.py<br/>实体类型/关系类型 CRUD + 迁移"]
+    end
+
+    subgraph S6["🔍 检索 (retrieval_service / entity_service)"]
+        F1["图谱检索<br/>kg_search: K-Hop 子图遍历<br/>实体对齐(FMM+同义词)"] --> F2["文档向量检索<br/>vector_search: Milvus"]
+        F2 --> F3["融合重排<br/>rerank: 图谱优先 + 文档证据交叉"]
+    end
+
+    subgraph S7["💬 问答 (qa_workflow / conversation_service / chat_ws)"]
+        G1["WS 问答<br/>/microapp/api/qa_agent/v1/chat/ws/{id}<br/>chat_send 触发"] --> G2["意图识别<br/>intent_recognize (可中断确认)"]
+        G2 --> G3["实体抽取+对齐<br/>entity_extract (可中断确认)"]
+        G3 --> G4["知识获取<br/>kg_retrieve + vector_retrieve<br/>调用检索层"]
+        G4 --> G5["上下文构建 + 答案生成<br/>context_build + generate<br/>流式输出 answer_stream"]
+        G5 --> G6["会话管理<br/>conversation_service<br/>10轮分段+摘要压缩"]
+        G6 --> G7["知识溯源展示<br/>graph_traceability + files_traceability<br/>来源切片/文档"]
+    end
+
+    A1 --> B1
+    B5 --> C1
+    C6 --> D1
+    D3 --> E1
+    D3 --> E2
+    E3 --> F1
+    E3 --> F2
+    F3 --> G4
+    A4 -->|"历史文件查询"| G1
+    G1 -->|"提问内容"| G2

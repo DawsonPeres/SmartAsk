@@ -1,0 +1,35 @@
+flowchart LR
+    subgraph S1["📁 文件维护"]
+        A1["上传<br/>MinIO+MySQL"] --> A2["SHA256去重"] --> A3["目录/列表"]
+    end
+
+    subgraph S2["✂️ 解析切分"]
+        B1["MinerU解析"] --> B2["文本清洗"] --> B3["标题切分"] --> B4["切分审核入库"]
+    end
+
+    subgraph S3["🧠 规则抽取"]
+        C1["识别模板<br/>案例/安监报"] --> C2["读MySQL规则<br/>extract_rule_*"] --> C3["生成三参数<br/>PromptBuilder"] --> C4["langextract抽取"] --> C5["标准化+融合"] --> C6["落库<br/>extraction_*"]
+    end
+
+    subgraph S4["✅ 审核整理"]
+        D1["抽取审核"] --> D2["冲突裁决"] --> D3["关系维护"]
+    end
+
+    subgraph S5["🗂️ 导出/入图"]
+        E1["CSV导出"] --> E2["入图校验<br/>dedupe+Schema"] --> E3["写Neo4j<br/>+溯源链"]
+    end
+
+    subgraph S6["🔍 检索"]
+        F1["图谱K-Hop"] --> F2["向量Milvus"] --> F3["融合重排"]
+    end
+
+    subgraph S7["💬 问答"]
+        G1["WS触发"] --> G2["意图识别"] --> G3["实体对齐"] --> G4["知识获取"] --> G5["生成答案<br/>answer_stream"] --> G6["会话+溯源展示"]
+    end
+
+    A1 --> B1 --> C1 --> D1 --> E1
+    D3 --> E2
+    E3 --> F1
+    E3 --> F2
+    F3 --> G4
+    A3 -->|"历史查询"| G1
