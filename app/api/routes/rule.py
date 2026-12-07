@@ -49,9 +49,14 @@ def _service() -> RuleService:
 @router.get("/templates", response_model=ApiResponse[PageData[RuleTemplateResp]])
 def list_rule_templates(
     page_req: Annotated[PageReq, Depends()],
+    rule_category: str | None = None,
 ) -> ApiResponse[PageData[RuleTemplateResp]]:
-    """模板列表（分页，仅启用模板）。"""
-    result = _service().list_templates(page=page_req.page, page_size=page_req.page_size)
+    """模板列表（分页，仅启用模板；可按规则类别过滤 extract/cut）。"""
+    result = _service().list_templates(
+        page=page_req.page,
+        page_size=page_req.page_size,
+        rule_category=rule_category,
+    )
     return ApiResponse.ok(
         PageData(
             items=result.get("items", []),

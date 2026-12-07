@@ -407,6 +407,7 @@ CREATE TABLE IF NOT EXISTS `graph_migration_log` (
 CREATE TABLE IF NOT EXISTS `extract_rule_template` (
     `template_code` VARCHAR(64)   NOT NULL COMMENT '模板编码（主键）',
     `template_name` VARCHAR(128)  NOT NULL COMMENT '模板名称',
+    `rule_category` VARCHAR(16)   NOT NULL DEFAULT 'extract' COMMENT '规则类别 extract-抽取规则 cut-切分规则',
     `description`   TEXT          COMMENT '模板说明',
     `status`        INT           NOT NULL DEFAULT 1 COMMENT '状态 1-启用 0-停用',
     `version`       INT           NOT NULL DEFAULT 1 COMMENT '版本号',
@@ -457,7 +458,8 @@ CREATE TABLE IF NOT EXISTS `file_process_task` (
     `link_code`       VARCHAR(64)  DEFAULT NULL COMMENT '关联schema链路编码（抽取线必填）',
     `link_name`       VARCHAR(255) DEFAULT NULL COMMENT '链路名称快照',
     `concepts`        JSON         DEFAULT NULL COMMENT '链路概念编码列表快照',
-    `split_rule`      VARCHAR(32)  DEFAULT 'auto' COMMENT '切分规则 h1/h2/auto',
+    `split_rule`      VARCHAR(32)  DEFAULT 'auto' COMMENT '切分规则 h1/h2/auto/regex',
+    `split_template`  VARCHAR(64)  DEFAULT NULL COMMENT '切分规则模板编码（rule_category=cut）',
     `extract_template` VARCHAR(64) DEFAULT NULL COMMENT '抽取规则模板编码（抽取线必填）',
     `status`          VARCHAR(32)  NOT NULL DEFAULT 'pending' COMMENT '任务状态 pending/processing/done/failed/stopped',
     `stage`           VARCHAR(32)  DEFAULT NULL COMMENT '当前阶段 parse/cut/extract/review',

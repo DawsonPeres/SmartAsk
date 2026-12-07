@@ -42,6 +42,7 @@ def start_cut_task(
         _service().start_cut(
             file_id=req.file_id,
             split_rule=req.split_rule,
+            split_template=req.split_template,
             link_code=req.link_code,
         )
     )
@@ -71,6 +72,7 @@ def create_plan(
             file_id=req.file_id,
             steps=req.steps,
             split_rule=req.split_rule,
+            split_template=req.split_template,
             link_code=req.link_code,
             extract_template=req.extract_template,
         )

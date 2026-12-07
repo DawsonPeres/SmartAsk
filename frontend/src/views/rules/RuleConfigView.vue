@@ -11,6 +11,13 @@
           <h3 class="section-title">模板列表</h3>
           <el-button type="primary" size="small" :icon="Plus" @click="openCreateTemplate">新建模板</el-button>
         </div>
+        <div class="category-filter">
+          <el-radio-group v-model="categoryFilter" size="small" @change="onCategoryChange">
+            <el-radio-button value="">全部</el-radio-button>
+            <el-radio-button value="extract">抽取规则</el-radio-button>
+            <el-radio-button value="cut">切分规则</el-radio-button>
+          </el-radio-group>
+        </div>
         <div class="template-list" v-loading="templatesLoading">
           <el-empty v-if="!templatesLoading && templates.length === 0" description="暂无模板" :image-size="60" />
           <div
@@ -23,6 +30,11 @@
             <div class="tpl-main">
               <span class="tpl-name">{{ t.template_name }}</span>
               <el-tag :type="t.status === 1 ? 'success' : 'info'" size="small">{{ t.status === 1 ? '启用' : '停用' }}</el-tag>
+            </div>
+            <div class="tpl-tags">
+              <el-tag :type="t.rule_category === 'cut' ? 'warning' : 'primary'" size="small" effect="plain">
+                {{ t.rule_category === 'cut' ? '切分规则' : '抽取规则' }}
+              </el-tag>
             </div>
             <div class="tpl-code">{{ t.template_code }} · v{{ t.version }}</div>
             <div class="tpl-actions">
@@ -134,6 +146,12 @@
         </el-form-item>
         <el-form-item label="模板名称" prop="template_name">
           <el-input v-model="templateForm.template_name" placeholder="请输入模板名称" />
+        </el-form-item>
+        <el-form-item label="规则类别" prop="rule_category">
+          <el-radio-group v-model="templateForm.rule_category">
+            <el-radio value="extract">抽取规则</el-radio>
+            <el-radio value="cut">切分规则</el-radio>
+          </el-radio-group>
         </el-form-item>
         <el-form-item label="描述" prop="description">
           <el-input v-model="templateForm.description" type="textarea" :rows="3" placeholder="请输入模板描述（可选）" />
@@ -346,6 +364,7 @@ function ruleTypeTagType(type?: string | null): 'primary' | 'success' | 'warning
 
 // ========== 模板列表（左侧） ==========
 const templates = ref<RuleTemplateResp[]>([])
+const categoryFilter = ref<'extract' | 'cut' | ''>('')
 const page = ref(1)
 const pageSize = 10
 const total = ref(0)
@@ -380,7 +399,7 @@ const groupedItems = computed(() => {
 async function loadTemplates() {
   templatesLoading.value = true
   try {
-    const data = await listTemplates(page.value, pageSize)
+    const data = await listTemplates(page.value, pageSize, categoryFilter.value || undefined)
     templates.value = data.items
     total.value = data.total
   } catch {
@@ -392,6 +411,13 @@ async function loadTemplates() {
 
 function onPageChange(p: number) {
   page.value = p
+  loadTemplates()
+}
+
+function onCategoryChange() {
+  page.value = 1
+  selectedCode.value = ''
+  detail.value = null
   loadTemplates()
 }
 
@@ -422,6 +448,7 @@ const templateFormRef = ref<FormInstance>()
 const templateForm = reactive({
   template_code: '',
   template_name: '',
+  rule_category: 'extract' as 'extract' | 'cut',
   description: '',
   status: 1 as number,
 })
@@ -434,6 +461,7 @@ function resetTemplateForm(mode: TemplateFormMode, t?: RuleTemplateResp) {
   templateFormMode.value = mode
   templateForm.template_code = t?.template_code ?? ''
   templateForm.template_name = t?.template_name ?? ''
+  templateForm.rule_category = t?.rule_category ?? 'extract'
   templateForm.description = t?.description ?? ''
   templateForm.status = t?.status ?? 1
 }
@@ -459,6 +487,7 @@ async function submitTemplateForm() {
       await createTemplate({
         template_code: templateForm.template_code,
         template_name: templateForm.template_name,
+        rule_category: templateForm.rule_category,
         description: templateForm.description || null,
       })
       ElMessage.success('模板创建成功')
@@ -468,6 +497,7 @@ async function submitTemplateForm() {
     } else {
       await updateTemplate(templateForm.template_code, {
         template_name: templateForm.template_name,
+        rule_category: templateForm.rule_category,
         description: templateForm.description || null,
         status: templateForm.status,
       })

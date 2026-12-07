@@ -50,18 +50,23 @@ class RuleService:
         self,
         page: int = 1,
         page_size: int = 20,
+        rule_category: str | None = None,
     ) -> dict[str, Any]:
-        """分页查询启用中的规则模板（is_deleted=0, status=1）。
+        """分页查询启用中的规则模板（is_deleted=0, status=1），可按规则类别过滤。
 
         返回 {"items": [RuleTemplateResp 字段 dict], "total", "page", "page_size"}。
         """
         if page < 1 or page_size < 1:
             raise InvalidParamsError("page 与 page_size 必须大于 0")
+        if rule_category and rule_category not in ("extract", "cut"):
+            raise InvalidParamsError("rule_category 只能为 extract/cut")
         with SessionLocal() as db:
             base_stmt = select(ExtractRuleTemplate).where(
                 ExtractRuleTemplate.is_deleted == 0,
                 ExtractRuleTemplate.status == 1,
             )
+            if rule_category:
+                base_stmt = base_stmt.where(ExtractRuleTemplate.rule_category == rule_category)
             total = db.scalar(select(func.count()).select_from(base_stmt.subquery())) or 0
             rows = db.scalars(
                 base_stmt
@@ -83,6 +88,9 @@ class RuleService:
         """
         code = str((req.template_code or "").strip())
         name = str((req.template_name or "").strip())
+        rule_category = str((req.rule_category or "extract")).strip() or "extract"
+        if rule_category not in ("extract", "cut"):
+            raise InvalidParamsError("rule_category 只能为 extract/cut")
         if not code:
             raise InvalidParamsError("template_code 不能为空")
         if not name:
@@ -98,6 +106,7 @@ class RuleService:
                     # 物理行被逻辑删除：恢复为可用模板（重置审计标记与状态）
                     exist.is_deleted = 0
                     exist.template_name = name
+                    exist.rule_category = rule_category
                     exist.description = req.description
                     exist.status = 1
                     exist.version = (exist.version or 1) + 1
@@ -108,6 +117,7 @@ class RuleService:
             template = ExtractRuleTemplate(
                 template_code=code,
                 template_name=name,
+                rule_category=rule_category,
                 description=req.description,
                 status=1,
                 version=1,
@@ -133,6 +143,11 @@ class RuleService:
                 if not value:
                     raise InvalidParamsError("template_name 不能为空")
                 template.template_name = value
+            if "rule_category" in data and data["rule_category"] is not None:
+                value = str(data["rule_category"]).strip()
+                if value not in ("extract", "cut"):
+                    raise InvalidParamsError("rule_category 只能为 extract/cut")
+                template.rule_category = value
             if "description" in data:
                 template.description = data["description"]
             if "status" in data and data["status"] is not None:
@@ -451,6 +466,7 @@ class RuleService:
         return {
             "template_code": template.template_code,
             "template_name": template.template_name,
+            "rule_category": template.rule_category,
             "description": template.description,
             "status": template.status,
             "version": template.version,

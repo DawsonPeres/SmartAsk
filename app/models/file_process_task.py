@@ -79,7 +79,12 @@ class FileProcessTask(Base, AuditEntity):
         nullable=True,
         default="auto",
         server_default=text("'auto'"),
-        comment="切分规则 h1/h2/auto",
+        comment="切分规则 h1/h2/auto/regex",
+    )
+    split_template: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="切分规则模板编码（rule_category=cut）",
     )
     extract_template: Mapped[str | None] = mapped_column(
         String(64),

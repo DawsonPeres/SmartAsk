@@ -52,13 +52,15 @@ class ProcessService:
         file_id: str,
         split_rule: str = "auto",
         link_code: str | None = None,
+        split_template: str | None = None,
         plan_id: str | None = None,
         seq: int = 1,
         next_task_id: str | None = None,
     ) -> dict[str, Any]:
         """发起切分任务。
 
-        校验文件存在、切分规则合法；同文件已有进行中的切分任务时幂等返回。
+        校验文件存在、切分规则合法；split_template 存在时校验为切分规则模板。
+        同文件已有进行中的切分任务时幂等返回。
         流程：创建任务(processing) -> 解析 -> 切分暂存 -> 待切分审核。
         返回任务 dict。
         """
@@ -69,9 +71,12 @@ class ProcessService:
         if split_rule not in _VALID_SPLIT_RULES:
             raise InvalidParamsError(f"切分规则只能为 {_VALID_SPLIT_RULES}")
         link_code = str(link_code or "").strip() or None
+        split_template = str(split_template or "").strip() or None
 
         self._file_service.get(file_id)
         with SessionLocal() as db:
+            if split_template:
+                self._validate_cut_template(db, split_template)
             existing = self._find_active(db, file_id, "cut")
             if existing is not None:
                 return self._task_to_dict(existing)
@@ -84,6 +89,7 @@ class ProcessService:
                 next_task_id=next_task_id,
                 link_code=link_code,
                 split_rule=split_rule,
+                split_template=split_template,
                 status="processing",
                 stage="parse",
                 progress={"parse": 50},
@@ -93,7 +99,7 @@ class ProcessService:
             db.commit()
             task_id = task.task_id
 
-        return self._run_cut(task_id, file_id, split_rule)
+        return self._run_cut(task_id, file_id, split_rule, split_template=split_template)
 
     def start_extract(
         self,
@@ -137,6 +143,8 @@ class ProcessService:
                 raise InvalidParamsError(f"抽取规则模板不存在: {extract_template}")
             if template.status != 1:
                 raise InvalidParamsError(f"抽取规则模板未启用: {extract_template}")
+            if template.rule_category != "extract":
+                raise InvalidParamsError(f"模板 {extract_template} 不是抽取规则模板（类别: {template.rule_category}）")
             existing = self._find_active(db, file_id, "extract")
             if existing is not None:
                 return self._task_to_dict(existing)
@@ -171,10 +179,12 @@ class ProcessService:
         split_rule: str = "auto",
         link_code: str | None = None,
         extract_template: str | None = None,
+        split_template: str | None = None,
     ) -> dict[str, Any]:
         """创建文件级流水线计划：按 steps 顺序依次执行任务。
 
         steps: 任务类型序列，如 ["cut", "extract"]（先切分后抽取）。
+        split_template: 切分规则模板编码（cut 步骤用，可选）。
         同一 plan_id 下各任务按 seq 串联：当前任务完成后自动创建并执行下一任务。
         返回 {plan_id, tasks: [任务 dict]}。
         """
@@ -193,11 +203,14 @@ class ProcessService:
             raise InvalidParamsError("计划含抽取任务时必须提供 link_code 与 extract_template")
         if "cut" in steps and not split_rule:
             split_rule = "auto"
+        split_template = str(split_template or "").strip() or None
 
         self._file_service.get(file_id)
         plan_id = generate_id("plan_")
         task_ids: list[str] = []
         with SessionLocal() as db:
+            if split_template:
+                self._validate_cut_template(db, split_template)
             # 先创建全部任务（pending），串联 next_task_id
             for idx, step in enumerate(steps, start=1):
                 task_id = generate_id("task_")
@@ -214,6 +227,7 @@ class ProcessService:
                 )
                 if step == "cut":
                     task.split_rule = split_rule
+                    task.split_template = split_template
                     task.link_code = link_code
                 elif step == "extract":
                     link = self._get_link(db, link_code or "")
@@ -234,7 +248,7 @@ class ProcessService:
         first = self.get(task_ids[0])
         try:
             if steps[0] == "cut":
-                self._run_cut(task_ids[0], file_id, split_rule, plan_id=plan_id)
+                self._run_cut(task_ids[0], file_id, split_rule, plan_id=plan_id, split_template=split_template)
             else:
                 self._run_extract(task_ids[0], file_id, extract_template or "", plan_id=plan_id)
         except SmartAskError as exc:
@@ -251,11 +265,16 @@ class ProcessService:
         file_id: str,
         split_rule: str,
         plan_id: str | None = None,
+        split_template: str | None = None,
     ) -> dict[str, Any]:
         """执行切分任务主体：解析 -> 切分暂存 -> 完成；完成后推进流水线。"""
         try:
             self._update_progress(task_id, {"parse": 100, "cut": 20})
-            self._cut_service.split(file_id, split_category=split_rule)
+            self._cut_service.split(
+                file_id,
+                split_category=split_rule,
+                split_template=split_template,
+            )
             self._update_stage(task_id, "cut")
             self._finish(task_id, status="done", plan_id=plan_id)
             return self.get(task_id)
@@ -431,6 +450,21 @@ class ProcessService:
             raise InvalidParamsError(f"schema 链路未启用: {link_code}")
         return link
 
+    def _validate_cut_template(self, db: Any, split_template: str) -> None:
+        """校验切分规则模板存在、启用且类别为 cut。"""
+        template = db.scalar(
+            select(ExtractRuleTemplate).where(
+                ExtractRuleTemplate.template_code == split_template,
+                ExtractRuleTemplate.is_deleted == 0,
+            ),
+        )
+        if template is None:
+            raise InvalidParamsError(f"切分规则模板不存在: {split_template}")
+        if template.status != 1:
+            raise InvalidParamsError(f"切分规则模板未启用: {split_template}")
+        if template.rule_category != "cut":
+            raise InvalidParamsError(f"模板 {split_template} 不是切分规则模板（类别: {template.rule_category}）")
+
     def _resolve_link_concepts(
         self,
         db: Any,
@@ -486,13 +520,14 @@ class ProcessService:
                 n_type = next_task.task_type
                 n_file = next_task.file_id
                 n_split = next_task.split_rule or "auto"
+                n_split_tpl = next_task.split_template
                 n_template = next_task.extract_template or ""
                 next_task.status = "processing"
                 next_task.started_at = datetime.now()
                 db.commit()
             try:
                 if n_type == "cut":
-                    self._run_cut(next_task_id, n_file, n_split, plan_id=plan_id)
+                    self._run_cut(next_task_id, n_file, n_split, plan_id=plan_id, split_template=n_split_tpl)
                 else:
                     self._run_extract(next_task_id, n_file, n_template, plan_id=plan_id)
             except SmartAskError as exc:
@@ -520,6 +555,7 @@ class ProcessService:
             "link_name": task.link_name,
             "concepts": task.concepts or [],
             "split_rule": task.split_rule,
+            "split_template": task.split_template,
             "extract_template": task.extract_template,
             "status": task.status,
             "stage": task.stage,

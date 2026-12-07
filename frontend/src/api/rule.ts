@@ -12,8 +12,10 @@ import type {
   RuleTemplateUpdateReq,
 } from '@/types/rule'
 
-export function listTemplates(page = 1, pageSize = 20) {
-  return get<PageData<RuleTemplateResp>>('/knowledge/extract-rule/templates', { page, page_size: pageSize })
+export function listTemplates(page = 1, pageSize = 20, ruleCategory?: 'extract' | 'cut') {
+  const params: Record<string, unknown> = { page, page_size: pageSize }
+  if (ruleCategory) params.rule_category = ruleCategory
+  return get<PageData<RuleTemplateResp>>('/knowledge/extract-rule/templates', params)
 }
 
 export function createTemplate(data: RuleTemplateCreateReq) {

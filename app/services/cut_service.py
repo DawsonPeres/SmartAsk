@@ -96,6 +96,39 @@ def _split_markdown_by_headings(
     return segments
 
 
+def _split_markdown_by_regex(
+    markdown: str,
+    pattern: str,
+) -> list[dict[str, Any]]:
+    """按正则分隔符将 markdown 切分为片段。
+
+    以 pattern 命中的位置作为片段边界（片段标题取命中文本，内容取到下一命中）。
+    正则无效或无命中时回退整篇为一个片段。
+    """
+    if not pattern:
+        return [{"title": "", "content": markdown or "", "page_number": None}]
+    try:
+        compiled = re.compile(pattern, re.MULTILINE)
+    except re.error:
+        return [{"title": "", "content": markdown or "", "page_number": None}]
+    matches = list(compiled.finditer(markdown))
+    if not matches:
+        return [{"title": "", "content": markdown or "", "page_number": None}]
+
+    segments: list[dict[str, Any]] = []
+    for idx, match in enumerate(matches):
+        title = match.group(0).strip() or ""
+        start = match.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(markdown)
+        content = markdown[start:end].strip()
+        if not content and not title:
+            continue
+        segments.append({"title": title, "content": content, "page_number": None})
+    if not segments:
+        return [{"title": "", "content": markdown or "", "page_number": None}]
+    return segments
+
+
 def _estimate_page_number(content: str, chars_per_page: int = 1500) -> int | None:
     """按字符量估算页码（MinerU 无真实页码时使用）。"""
     if not content:
@@ -124,13 +157,45 @@ class CutService:
 
     def __init__(self) -> None:
         self._parse_service = ParseService()
+        self._rule_service = None
+
+    def _get_rule_service(self):
+        """懒加载 RuleService（避免循环导入）。"""
+        if self._rule_service is None:
+            from app.services.rule_service import RuleService
+            self._rule_service = RuleService()
+        return self._rule_service
+
+    def _resolve_split_config(self, split_template: str | None, split_category: str | None) -> tuple[str | None, str | None]:
+        """解析切分配置：优先切分规则模板，其次显式 split_category。
+
+        返回 (split_category, split_rule_text)；split_rule_text 为 regex 时的正则。
+        """
+        if split_template:
+            try:
+                rule_set = self._get_rule_service().load_rule_set(split_template)
+                items = rule_set.get("items") or []
+                for item in items:
+                    if str(item.get("entity_type") or "").strip() == "split":
+                        strategy = str(item.get("attr_name") or "").strip() or "auto"
+                        rule_text = str(item.get("rule_text") or "").strip()
+                        return strategy, rule_text
+            except Exception as exc:  # noqa: BLE001 - 模板不可用回退
+                logger.warning("切分规则模板加载失败，回退默认: %s", exc)
+        return split_category or "auto", None
 
     def split(
         self,
         file_id: str,
         split_category: str | None = None,
+        split_template: str | None = None,
     ) -> list[FileSlice]:
-        """按一级/二级标题切分文档并生成 FileSlice 列表（含 LLM 摘要/关键词）。
+        """按切分规则切分文档并生成 FileSlice 列表（含 LLM 摘要/关键词）。
+
+        split_category: 显式切分策略（h1/h2/auto）。
+        split_template: 切分规则模板编码（rule_category=cut），
+            从模板规则项（entity_type="split"）读取切分策略；
+            优先于 split_category。策略为 regex 时按 rule_text 正则切分。
 
         结果先落 Redis 暂存（审核通过前不直接入库 file_slice），
         审核通过（approve）后再批量写入数据库。
@@ -141,7 +206,11 @@ class CutService:
         if not markdown.strip():
             raise SmartAskError(ErrorCode.SLICE_PARSE_FAILED, "文档解析结果为空，无法切分")
 
-        segments = _split_markdown_by_headings(markdown, split_category)
+        split_category, split_rule_text = self._resolve_split_config(split_template, split_category)
+        if split_category == "regex" and split_rule_text:
+            segments = _split_markdown_by_regex(markdown, split_rule_text)
+        else:
+            segments = _split_markdown_by_headings(markdown, split_category)
         if not segments:
             raise SmartAskError(ErrorCode.SLICE_PARSE_FAILED, "未识别到可切分的标题结构")
 

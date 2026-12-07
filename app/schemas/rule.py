@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 
 RULE_TYPES = ("regex", "prompt", "image")
+RULE_CATEGORIES = ("extract", "cut")
 
 
 def _validate_rule_type(value: str | None) -> str | None:
@@ -19,11 +20,22 @@ def _validate_rule_type(value: str | None) -> str | None:
     return v or None
 
 
+def _validate_rule_category(value: str | None) -> str | None:
+    """校验规则类别（extract/cut），非法值抛 ValueError。"""
+    if value is None:
+        return None
+    v = str(value).strip()
+    if v and v not in RULE_CATEGORIES:
+        raise ValueError(f"rule_category 只能为 extract/cut，当前: {v}")
+    return v or None
+
+
 class RuleTemplateCreateReq(BaseModel):
     """创建抽取规则模板请求。"""
 
     template_code: str = Field(description="模板编码（唯一）")
     template_name: str = Field(description="模板名称")
+    rule_category: str = Field(default="extract", description="规则类别 extract-抽取规则 cut-切分规则")
     description: str | None = Field(default=None, description="模板说明")
 
 
@@ -31,6 +43,7 @@ class RuleTemplateUpdateReq(BaseModel):
     """更新抽取规则模板请求（字段均可选）。"""
 
     template_name: str | None = Field(default=None, description="模板名称")
+    rule_category: str | None = Field(default=None, description="规则类别 extract/cut")
     description: str | None = Field(default=None, description="模板说明")
     status: int | None = Field(default=None, ge=0, le=1, description="状态 1-启用 0-停用")
 
@@ -40,6 +53,7 @@ class RuleTemplateResp(BaseModel):
 
     template_code: str = Field(description="模板编码")
     template_name: str = Field(description="模板名称")
+    rule_category: str = Field(default="extract", description="规则类别 extract-抽取规则 cut-切分规则")
     description: str | None = Field(default=None, description="模板说明")
     status: int = Field(description="状态 1-启用 0-停用")
     version: int = Field(description="版本号")

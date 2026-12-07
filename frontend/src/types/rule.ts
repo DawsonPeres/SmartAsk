@@ -3,6 +3,7 @@
 export interface RuleTemplateResp {
   template_code: string
   template_name: string
+  rule_category?: 'extract' | 'cut'
   description?: string | null
   status: number
   version: number
@@ -13,11 +14,13 @@ export interface RuleTemplateResp {
 export interface RuleTemplateCreateReq {
   template_code: string
   template_name: string
+  rule_category?: 'extract' | 'cut'
   description?: string | null
 }
 
 export interface RuleTemplateUpdateReq {
   template_name?: string | null
+  rule_category?: 'extract' | 'cut' | null
   description?: string | null
   status?: number | null
 }

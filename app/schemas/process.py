@@ -11,6 +11,7 @@ class ProcessTaskStartCutReq(BaseModel):
 
     file_id: str = Field(description="文件ID（必填）")
     split_rule: str = Field(default="auto", description="切分规则 h1/h2/auto")
+    split_template: str | None = Field(default=None, description="切分规则模板编码（rule_category=cut）")
     link_code: str | None = Field(default=None, description="可选 schema 链路编码")
 
 
@@ -28,6 +29,7 @@ class ProcessPlanCreateReq(BaseModel):
     file_id: str = Field(description="文件ID（必填）")
     steps: list[str] = Field(description="任务类型序列，如 ['cut','extract']")
     split_rule: str = Field(default="auto", description="切分规则 h1/h2/auto")
+    split_template: str | None = Field(default=None, description="切分规则模板编码（可选）")
     link_code: str | None = Field(default=None, description="链路编码（计划含抽取时必填）")
     extract_template: str | None = Field(default=None, description="抽取模板编码（计划含抽取时必填）")
 
@@ -43,6 +45,7 @@ class ProcessTaskResp(BaseModel):
     link_name: str | None = Field(default=None, description="链路名称")
     concepts: list[str] = Field(default_factory=list, description="链路概念编码列表")
     split_rule: str | None = Field(default=None, description="切分规则")
+    split_template: str | None = Field(default=None, description="切分模板编码")
     extract_template: str | None = Field(default=None, description="抽取模板编码")
     status: str = Field(description="任务状态 pending/processing/done/failed/stopped")
     stage: str | None = Field(default=None, description="当前阶段")

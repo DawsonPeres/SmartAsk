@@ -13,6 +13,7 @@ export interface ProcessTaskResp {
   link_name?: string | null
   concepts?: string[]
   split_rule?: string | null
+  split_template?: string | null
   extract_template?: string | null
   status: 'pending' | 'processing' | 'done' | 'failed' | 'stopped'
   stage?: string | null
@@ -28,6 +29,7 @@ export interface ProcessPlanCreateReq {
   file_id: string
   steps: ('cut' | 'extract')[]
   split_rule?: 'h1' | 'h2' | 'auto'
+  split_template?: string | null
   link_code?: string | null
   extract_template?: string | null
 }
@@ -44,6 +46,7 @@ export interface ProcessTaskProgressResp {
 export interface ProcessTaskStartCutReq {
   file_id: string
   split_rule?: 'h1' | 'h2' | 'auto'
+  split_template?: string | null
   link_code?: string | null
 }
 

@@ -27,6 +27,13 @@ class ExtractRuleTemplate(Base, BaseEntity):
         nullable=False,
         comment="模板名称",
     )
+    rule_category: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="extract",
+        server_default=text("'extract'"),
+        comment="规则类别 extract-抽取规则 cut-切分规则",
+    )
     description: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,

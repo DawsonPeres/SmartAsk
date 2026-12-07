@@ -89,7 +89,19 @@
 
         <!-- 切分线表单 -->
         <template v-if="startForm.task_type === 'cut'">
-          <el-form-item label="切分规则" required>
+          <el-form-item label="切分规则模板">
+            <el-select
+              v-model="startForm.split_template"
+              clearable
+              filterable
+              placeholder="选择切分规则模板（可选）"
+              style="width: 100%"
+            >
+              <el-option v-for="t in cutTemplates" :key="t.template_code" :value="t.template_code" :label="t.template_name" />
+            </el-select>
+            <div class="plan-hint">不选模板时使用下方手动切分策略</div>
+          </el-form-item>
+          <el-form-item label="切分策略" required>
             <el-radio-group v-model="startForm.split_rule">
               <el-radio value="auto">自动（优先一级标题）</el-radio>
               <el-radio value="h1">按一级标题</el-radio>
@@ -128,7 +140,7 @@
               placeholder="选择抽取规则模板（必填）"
               style="width: 100%"
             >
-              <el-option v-for="t in templates" :key="t.template_code" :value="t.template_code" :label="t.template_name" />
+              <el-option v-for="t in extractTemplates" :key="t.template_code" :value="t.template_code" :label="t.template_name" />
             </el-select>
           </el-form-item>
         </template>
@@ -176,6 +188,7 @@ const startForm = reactive<{
   steps: ('cut' | 'extract')[]
   file_id: string
   split_rule: 'auto' | 'h1' | 'h2'
+  split_template: string
   link_code: string
   extract_template: string
 }>({
@@ -184,6 +197,7 @@ const startForm = reactive<{
   steps: [],
   file_id: '',
   split_rule: 'auto',
+  split_template: '',
   link_code: '',
   extract_template: '',
 })
@@ -192,7 +206,8 @@ const startForm = reactive<{
 const files = ref<FileListResp[]>([])
 const fileLoading = ref(false)
 const links = ref<LinkResp[]>([])
-const templates = ref<RuleTemplateResp[]>([])
+const cutTemplates = ref<RuleTemplateResp[]>([])
+const extractTemplates = ref<RuleTemplateResp[]>([])
 const linkConcepts = ref<string[]>([])
 
 const rows = computed(() => (activeType.value === 'cut' ? cutTasks.value : extractTasks.value))
@@ -200,7 +215,7 @@ const rows = computed(() => (activeType.value === 'cut' ? cutTasks.value : extra
 async function loadFiles() {
   fileLoading.value = true
   try {
-    const res = await listFiles({ page: 1, page_size: 200 })
+    const res = await listFiles({ page: 1, page_size: 100 })
     files.value = res.items || []
   } catch { /* 已提示 */ } finally {
     fileLoading.value = false
@@ -216,8 +231,12 @@ async function loadLinks() {
 
 async function loadTemplates() {
   try {
-    const res = await listTemplates(1, 100)
-    templates.value = res.items || []
+    const [cutRes, extractRes] = await Promise.all([
+      listTemplates(1, 100, 'cut'),
+      listTemplates(1, 100, 'extract'),
+    ])
+    cutTemplates.value = cutRes.items || []
+    extractTemplates.value = extractRes.items || []
   } catch { /* 已提示 */ }
 }
 
@@ -249,6 +268,7 @@ function openStartDialog() {
   startForm.steps = []
   startForm.file_id = ''
   startForm.split_rule = 'auto'
+  startForm.split_template = ''
   startForm.link_code = ''
   startForm.extract_template = ''
   linkConcepts.value = []
@@ -266,7 +286,7 @@ function openStartDialog() {
 
 function onTaskTypeRadio() {
   linkConcepts.value = []
-  if (startForm.task_type === 'extract' && !templates.value.length) loadTemplates()
+  if (!cutTemplates.value.length && !extractTemplates.value.length) loadTemplates()
 }
 
 async function onLinkForExtract(linkCode?: string) {
@@ -319,6 +339,7 @@ async function submitStart() {
         file_id: startForm.file_id,
         steps: startForm.steps,
         split_rule: startForm.split_rule,
+        split_template: startForm.split_template || null,
         link_code: startForm.link_code || null,
         extract_template: startForm.extract_template || null,
       })
@@ -332,6 +353,7 @@ async function submitStart() {
       await startCutTask({
         file_id: startForm.file_id,
         split_rule: startForm.split_rule,
+        split_template: startForm.split_template || null,
         link_code: startForm.link_code || null,
       })
       ElMessage.success('切分任务已发起')
