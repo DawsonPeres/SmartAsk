@@ -3,6 +3,10 @@ import { get, post } from './http'
 import type { PageData } from '@/types/common'
 import type {
   EntityGraphData,
+  RelationPreviewItem,
+  RelationPreviewParams,
+  RelationPreviewResp,
+  RelationPreviewStats,
   EntitySearchReq,
   EntitySearchResp,
   GraphEntityNode,
@@ -48,4 +52,12 @@ export function rerank(knowledgeId: string, req: RerankReq) {
 
 export function getGraphByKnowledge(knowledgeId: number | string) {
   return post<GraphResp>('/knowledge/graph/query', { knowledge_id: knowledgeId })
+}
+
+export function getRelationPreviewStats(entityType?: string) {
+  return get<RelationPreviewStats>('/knowledge/relations/preview/stats', { entity_type: entityType })
+}
+
+export function getRelationPreview(params: RelationPreviewParams) {
+  return get<RelationPreviewResp>('/knowledge/relations/preview', params as Record<string, unknown>)
 }

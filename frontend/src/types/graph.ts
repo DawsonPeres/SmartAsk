@@ -110,3 +110,36 @@ export interface GraphViewEdge {
   target: string
   label: string
 }
+
+/** 实例关系预览：与后端 /knowledge/relations/preview 对齐 */
+export interface RelationPreviewItem {
+  from_id: string
+  from_name: string
+  from_type: string | null
+  relation: string
+  to_id: string
+  to_name: string
+  to_type: string | null
+  source_doc_id?: string | null
+}
+
+export interface RelationPreviewStats {
+  items: { rel_type: string; count: number }[]
+  total: number
+}
+
+export interface RelationPreviewParams {
+  rel_type?: string | null
+  from_type?: string | null
+  to_type?: string | null
+  keyword?: string | null
+  page?: number
+  page_size?: number
+}
+
+export interface RelationPreviewResp {
+  items: RelationPreviewItem[]
+  total: number
+  page: number
+  page_size: number
+}

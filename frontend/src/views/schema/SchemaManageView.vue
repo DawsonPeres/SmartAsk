@@ -127,6 +127,33 @@
             />
           </div>
         </el-tab-pane>
+
+        <!-- 关系预览（类型级拓扑图） -->
+        <el-tab-pane label="关系预览" name="preview">
+          <div class="preview-toolbar">
+            <span class="text-secondary">展示实体类型之间的关系定义拓扑（from_type → relation → to_type）</span>
+            <el-button size="small" :icon="Refresh" @click="renderSchemaGraph">重新渲染</el-button>
+          </div>
+          <div v-if="hasSchemaGraph" class="schema-graph-wrap">
+            <div class="legend">
+              <div class="legend-title">图例</div>
+              <div class="legend-item">
+                <span class="legend-dot" style="background: #5B8FF9"></span>
+                <span>实体类型</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-dot" style="background: #f08bb4"></span>
+                <span>未指定起点的关系</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-edge"></span>
+                <span>关系类型（可点击高亮）</span>
+              </div>
+            </div>
+            <div ref="schemaGraphRef" class="schema-graph-container"></div>
+          </div>
+          <EmptyState v-else description="暂无关系定义，请先在「关系类型」页签中维护" />
+        </el-tab-pane>
       </el-tabs>
     </div>
 
@@ -263,9 +290,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete, Refresh, Promotion } from '@element-plus/icons-vue'
+import { Network, type Edge, type Node as VisNode, type Options as VisOptions } from 'vis-network/standalone'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { usePagination } from '@/composables/usePagination'
@@ -289,8 +317,141 @@ const activeTab = ref('entity')
 const loading = ref(false)
 const entityTypes = ref<EntityTypeResp[]>([])
 const relationTypes = ref<RelationTypeResp[]>([])
-
 const entityTypeNames = computed(() => entityTypes.value.map((t) => t.type_name).filter(Boolean))
+
+/* ---------- 关系预览（类型级拓扑图） ---------- */
+const schemaGraphRef = ref<HTMLDivElement | null>(null)
+const hasSchemaGraph = ref(false)
+let schemaNetwork: Network | null = null
+let schemaEdges: Edge[] = []
+let schemaNodes: VisNode[] = []
+const SCHEMA_PALETTE = ['#5B8FF9', '#61DDAA', '#65789B', '#F6BD16', '#7262FD', '#78D3F8', '#9661BC', '#F6903D', '#008685', '#F08BB4']
+const schemaColorMap = new Map<string, string>()
+function schemaColorFor(tag: string): string {
+  if (!schemaColorMap.has(tag)) schemaColorMap.set(tag, SCHEMA_PALETTE[schemaColorMap.size % SCHEMA_PALETTE.length])
+  return schemaColorMap.get(tag) || '#5B8FF9'
+}
+
+async function renderSchemaGraph() {
+  if (activeTab.value !== 'preview') return
+  const types = entityTypes.value
+  const rels = relationTypes.value
+  if (!rels.length) {
+    hasSchemaGraph.value = false
+    return
+  }
+  hasSchemaGraph.value = true
+  await nextTick()
+  const container = schemaGraphRef.value
+  if (!container) return
+  const typeSet = new Set(types.map((t) => t.type_name).filter(Boolean))
+  rels.forEach((r) => {
+    if (r.from_type) typeSet.add(r.from_type)
+    if (r.to_type) typeSet.add(r.to_type)
+  })
+  const nodes: VisNode[] = [...typeSet].map((name) => ({
+    id: name,
+    label: name,
+    shape: 'box' as const,
+    color: { background: schemaColorFor(name), border: '#fff', highlight: { background: '#f56c6c', border: '#f56c6c' } },
+    font: { color: '#fff', size: 13, face: 'Microsoft YaHei' },
+    widthConstraint: { maximum: 160 },
+    margin: { top: 8, bottom: 8, left: 10, right: 10 },
+  }))
+  // 未指定起点/终点的占位节点
+  const hasUnbound = rels.some((r) => !r.from_type || !r.to_type)
+  if (hasUnbound) {
+    if (rels.some((r) => !r.from_type)) {
+      nodes.push({ id: '__UNBOUND__', label: '未指定起点', shape: 'box', color: { background: '#f08bb4', border: '#fff', highlight: { background: '#f08bb4', border: '#f08bb4' } }, font: { color: '#fff', size: 12, face: 'Microsoft YaHei' } })
+    }
+    if (rels.some((r) => !r.to_type)) {
+      nodes.push({ id: '__UNBOUND_TO__', label: '未指定终点', shape: 'box', color: { background: '#f08bb4', border: '#fff', highlight: { background: '#f08bb4', border: '#f08bb4' } }, font: { color: '#fff', size: 12, face: 'Microsoft YaHei' } })
+    }
+  }
+  const edges: Edge[] = rels.map((r, i) => ({
+    id: 'srel' + i,
+    from: r.from_type || '__UNBOUND__',
+    to: r.to_type || '__UNBOUND_TO__',
+    label: r.relation_name,
+    arrows: { to: { enabled: true, scaleFactor: 0.8 } },
+    color: { color: '#9ca6b5', highlight: '#f56c6c' },
+    font: { color: '#606266', size: 12, face: 'Microsoft YaHei', strokeWidth: 0, background: '#ffffff' },
+    smooth: { enabled: true, type: 'dynamic', roundness: 0.5 },
+    selfReferenceSize: 32,
+  }))
+  schemaEdges = edges
+  schemaNodes = nodes
+  try {
+    if (!schemaNetwork) {
+      const options: VisOptions = {
+        autoResize: true,
+        layout: { improvedLayout: true },
+        physics: {
+          stabilization: { iterations: 150 },
+          forceAtlas2Based: {
+            gravitationalConstant: -80,
+            centralGravity: 0.02,
+            springLength: 150,
+            springConstant: 0.08,
+            avoidOverlap: 1,
+          },
+        },
+        interaction: { hover: true, tooltipDelay: 150, dragNodes: true, dragView: true, zoomView: true },
+        nodes: { shape: 'box', font: { face: 'Microsoft YaHei' } },
+      }
+      schemaNetwork = new Network(container, { nodes, edges }, options)
+      schemaNetwork.on('click', (params) => {
+        if (params.nodes && params.nodes.length) {
+          highlightSchemaEdges(String(params.nodes[0]))
+        } else if (params.edges && params.edges.length) {
+          const edgeId = params.edges[0]
+          const edge = edges.find((e) => e.id === edgeId)
+          const rel = edge ? rels.find((r) => r.relation_name === edge.label) : undefined
+          if (rel) {
+            ElMessage.info(`${rel.relation_name}（${rel.relation_code || '-'}）：${rel.from_type || '未指定'} → ${rel.to_type || '未指定'}`)
+          }
+        }
+      })
+      schemaNetwork.on('dragEnd', () => {
+        // 拖动结束后强制重绘，避免残影
+        schemaNetwork?.redraw()
+      })
+    } else {
+      schemaNetwork.setData({ nodes, edges })
+    }
+    schemaNetwork.fit()
+  } catch (err) {
+    console.error('[SchemaManage] 关系预览渲染失败:', err)
+    hasSchemaGraph.value = false
+  }
+}
+
+function highlightSchemaEdges(nodeId: string) {
+  if (!schemaNetwork) return
+  const updatedEdges = schemaEdges.map((e) => ({
+    ...e,
+    color: (e.from === nodeId || e.to === nodeId)
+      ? { color: '#f56c6c', highlight: '#f56c6c' }
+      : { color: '#e4e7ed', highlight: '#e4e7ed' },
+    width: (e.from === nodeId || e.to === nodeId) ? 3 : 1,
+  }))
+  schemaNetwork.setData({
+    nodes: schemaNodes,
+    edges: updatedEdges,
+  })
+  schemaNetwork.redraw()
+}
+
+function destroySchemaGraph() {
+  if (schemaNetwork) {
+    try { schemaNetwork.destroy() } catch (e) { /* 忽略 */ }
+    schemaNetwork = null
+  }
+}
+
+watch(activeTab, (v) => {
+  if (v === 'preview') renderSchemaGraph()
+})
 
 async function loadAll() {
   await loadSchema()
@@ -614,6 +775,10 @@ function formatResultValue(value: unknown): string {
 onMounted(() => {
   loadAll()
 })
+
+onUnmounted(() => {
+  destroySchemaGraph()
+})
 </script>
 
 <style scoped>
@@ -647,5 +812,57 @@ onMounted(() => {
   font-weight: 600;
   color: #303133;
   margin-right: 4px;
+}
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.schema-graph-wrap {
+  position: relative;
+}
+.schema-graph-wrap .legend {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 10;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px 12px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.schema-graph-wrap .legend-title {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 4px;
+}
+.schema-graph-wrap .legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #606266;
+  margin: 2px 0;
+}
+.schema-graph-wrap .legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.schema-graph-wrap .legend-edge {
+  width: 18px;
+  height: 2px;
+  background: #9ca6b5;
+  display: inline-block;
+}
+.schema-graph-container {
+  height: 560px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fafbfc;
 }
 </style>

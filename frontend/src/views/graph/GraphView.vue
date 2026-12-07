@@ -34,6 +34,7 @@
         <el-radio-group v-model="mode" size="small">
           <el-radio-button value="search">搜索模式</el-radio-button>
           <el-radio-button value="browse">知识库模式</el-radio-button>
+          <el-radio-button value="preview">实例预览</el-radio-button>
         </el-radio-group>
       </div>
 
@@ -53,6 +54,53 @@
           </div>
           <div v-if="!entities.length && !entitiesLoading" class="entity-empty">暂无实体，请先导入或抽取</div>
         </el-scrollbar>
+      </div>
+
+      <!-- 实例预览模式：关系类型筛选 + 实例图 -->
+      <div v-if="mode === 'preview'" class="preview-panel">
+        <div class="preview-filters">
+          <el-select v-model="previewRelType" placeholder="关系类型（全部）" clearable filterable style="width: 180px" @change="loadPreview(1)">
+            <el-option v-for="s in previewStats" :key="s.rel_type" :value="s.rel_type" :label="`${s.rel_type} (${s.count})`" />
+          </el-select>
+          <el-select v-model="previewFromType" placeholder="源类型（全部）" clearable filterable style="width: 150px" @change="loadPreview(1)">
+            <el-option v-for="t in previewEntityTypes" :key="t" :value="t" :label="t" />
+          </el-select>
+          <el-select v-model="previewToType" placeholder="目标类型（全部）" clearable filterable style="width: 150px" @change="loadPreview(1)">
+            <el-option v-for="t in previewEntityTypes" :key="t" :value="t" :label="t" />
+          </el-select>
+          <el-input v-model="previewKeyword" placeholder="实体名关键字" clearable style="width: 160px" @keyup.enter="loadPreview(1)" @clear="loadPreview(1)" />
+          <el-button type="primary" size="small" :icon="Search" :loading="previewLoading" @click="loadPreview(1)">查询</el-button>
+          <el-button size="small" @click="loadPreviewStats">刷新统计</el-button>
+        </div>
+        <div class="preview-result">
+          <span class="text-secondary">共 {{ previewTotal }} 条实例关系</span>
+        </div>
+        <div v-if="hasPreviewGraph" class="graph-area">
+          <div class="legend">
+            <div class="legend-title">图例（按实体类型）</div>
+            <div v-for="item in previewLegendItems" :key="item.tag" class="legend-item">
+              <span class="legend-dot" :style="{ background: item.color }"></span>
+              <span>{{ item.tag }}</span>
+            </div>
+            <div v-if="!previewLegendItems.length" class="legend-item">
+              <span class="legend-dot" style="background: #409eff"></span>
+              <span>未知类型</span>
+            </div>
+          </div>
+          <div ref="previewGraphRef" class="graph-container" v-loading="previewLoading"></div>
+        </div>
+        <EmptyState v-else-if="!previewLoading" description="暂无实例关系数据，请调整筛选条件" />
+        <div class="preview-pagination">
+          <el-pagination
+            :current-page="previewPage"
+            :page-size="previewPageSize"
+            :total="previewTotal"
+            :page-sizes="[10, 20, 50, 100]"
+            layout="total, sizes, prev, pager, next, jumper"
+            @current-change="loadPreview"
+            @size-change="onPreviewSizeChange"
+          />
+        </div>
       </div>
 
       <!-- 图例 + 图容器 -->
@@ -114,19 +162,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
-import G6, { type GraphData, type GraphOptions, type IG6GraphEvent, type NodeConfig, type EdgeConfig } from '@antv/g6'
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { Network, type Edge as VisEdge, type Node as VisNode, type Options as VisOptions } from 'vis-network/standalone'
 import { Search, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { listKnowledge, listEntities, getEntity, getEntityGraph, searchEntities } from '@/api/graph'
-import type { KnowledgeBaseItem, GraphEntityNode, TripleItem, EntityGraphData } from '@/types/graph'
+import { listKnowledge, listEntities, getEntity, getEntityGraph, searchEntities, getRelationPreviewStats, getRelationPreview } from '@/api/graph'
+import type { KnowledgeBaseItem, GraphEntityNode, TripleItem, EntityGraphData, RelationPreviewItem } from '@/types/graph'
 import type { EntityAttributeItem } from '@/types/extraction'
 
-type Mode = 'search' | 'browse'
+type Mode = 'search' | 'browse' | 'preview'
 
-interface GraphNodeModel extends NodeConfig {
+interface GraphNodeModel extends VisNode {
   tag?: string | null
   entity?: GraphEntityNode | null
 }
@@ -145,6 +193,23 @@ const totalEntities = ref(0)
 const centerEntityId = ref('')
 const hasGraph = ref(false)
 const legendItems = ref<{ tag: string; color: string }[]>([])
+
+/* ---------- 实例预览状态 ---------- */
+const previewStats = ref<{ rel_type: string; count: number }[]>([])
+const previewRelType = ref('')
+const previewFromType = ref('')
+const previewToType = ref('')
+const previewKeyword = ref('')
+const previewPage = ref(1)
+const previewPageSize = ref(20)
+const previewTotal = ref(0)
+const previewLoading = ref(false)
+const previewItems = ref<RelationPreviewItem[]>([])
+const previewEntityTypes = ref<string[]>([])
+const previewLegendItems = ref<{ tag: string; color: string }[]>([])
+const hasPreviewGraph = ref(false)
+const previewGraphRef = ref<HTMLDivElement | null>(null)
+let previewNetwork: Network | null = null
 
 const detailDrawer = reactive({ visible: false, title: '' })
 const detail = ref<GraphEntityNode | null>(null)
@@ -166,7 +231,7 @@ function tagStyle(tag: string) {
 }
 
 const graphContainerRef = ref<HTMLDivElement | null>(null)
-let graph: InstanceType<typeof G6.Graph> | null = null
+let network: Network | null = null
 
 async function loadKnowledge() {
   loading.value = true
@@ -186,7 +251,13 @@ async function loadKnowledge() {
 
 function onKnowledgeChange() {
   clearGraph()
+  clearPreviewGraph()
   if (mode.value === 'browse') loadEntities()
+  if (mode.value === 'preview') {
+    loadPreviewStats()
+    loadPreviewEntityTypes()
+    loadPreview(1)
+  }
 }
 
 async function refreshKnowledge() {
@@ -221,23 +292,37 @@ async function doSearch() {
   }
 }
 
-/** triples → G6 图数据 */
+/** triples → vis-network 图数据（有向边 + 自关联支持） */
 function renderSearchGraph(triples: TripleItem[]) {
   const nodeMap = new Map<string, { id: string; label: string; tag?: string }>()
-  const edges: EdgeConfig[] = []
+  const edges: VisEdge[] = []
   triples.forEach((t, i) => {
     const fromId = t.from_id || t.from
     const toId = t.to_id || t.to
     if (!nodeMap.has(fromId)) nodeMap.set(fromId, { id: fromId, label: t.from })
     if (!nodeMap.has(toId)) nodeMap.set(toId, { id: toId, label: t.to })
-    edges.push({ id: 'e' + i, source: fromId, target: toId, label: t.relation })
+    edges.push({
+      id: 'e' + i,
+      from: fromId,
+      to: toId,
+      label: t.relation,
+      arrows: { to: { enabled: true, scaleFactor: 0.7 } },
+      font: { color: '#606266', size: 12, face: 'Microsoft YaHei', strokeWidth: 0, background: '#ffffff' },
+      color: { color: '#9ca6b5', highlight: '#f56c6c' },
+      smooth: { enabled: true, type: 'dynamic', roundness: 0.5 },
+      selfReferenceSize: 28,
+    })
   })
   const nodes: GraphNodeModel[] = [...nodeMap.values()].map((n) => ({
     id: n.id,
     label: n.label,
     tag: null,
     entity: null,
-    style: { fill: colorForTag(null), stroke: '#fff', lineWidth: 1 },
+    color: { background: colorForTag(null), border: '#fff', highlight: { background: '#f56c6c', border: '#f56c6c' } },
+    font: { color: '#fff', size: 13, face: 'Microsoft YaHei' },
+    shape: 'box',
+    margin: { top: 6, bottom: 6, left: 8, right: 8 },
+    widthConstraint: { maximum: 140 },
   }))
   renderGraph({ nodes, edges }, false)
 }
@@ -271,13 +356,22 @@ async function expandFromEntity(entityId: string) {
       label: e.entity_name,
       tag: e.tag,
       entity: e,
-      style: { fill: colorForTag(e.tag), stroke: '#fff', lineWidth: 1 },
+      color: { background: colorForTag(e.tag), border: '#fff', highlight: { background: '#f56c6c', border: '#f56c6c' } },
+      font: { color: '#fff', size: 13, face: 'Microsoft YaHei' },
+      shape: 'box',
+      margin: { top: 6, bottom: 6, left: 8, right: 8 },
+      widthConstraint: { maximum: 140 },
     }))
-    const edges: EdgeConfig[] = relations.map((r, i) => ({
+    const edges: VisEdge[] = relations.map((r, i) => ({
       id: r.relation_id || 'rel' + i,
-      source: r.from,
-      target: r.to,
+      from: r.from,
+      to: r.to,
       label: r.relation,
+      arrows: { to: { enabled: true, scaleFactor: 0.7 } },
+      font: { color: '#606266', size: 12, face: 'Microsoft YaHei', strokeWidth: 0, background: '#ffffff' },
+      color: { color: '#9ca6b5', highlight: '#f56c6c' },
+      smooth: { enabled: true, type: 'dynamic', roundness: 0.5 },
+      selfReferenceSize: 28,
     }))
     centerEntityId.value = entityId
     renderGraph({ nodes, edges }, true)
@@ -293,6 +387,167 @@ async function expandFromEntity(entityId: string) {
   }
 }
 
+/* ---------- 实例预览模式 ---------- */
+async function loadPreviewStats() {
+  try {
+    const res = await getRelationPreviewStats()
+    previewStats.value = res.items || []
+  } catch (e) {
+    previewStats.value = []
+  }
+}
+
+function onPreviewSizeChange(size: number) {
+  previewPageSize.value = size
+  previewPage.value = 1
+  loadPreview(1)
+}
+
+function onPreviewModeChange() {
+  // 切到实例预览时：加载统计 + 实体类型 + 首批数据
+  if (mode.value === 'preview') {
+    loadPreviewStats()
+    loadPreviewEntityTypes()
+    loadPreview(1)
+  }
+}
+
+async function loadPreviewEntityTypes() {
+  if (!knowledgeId.value) return
+  try {
+    const res = await listEntities(knowledgeId.value, 1, 200)
+    const types = new Set<string>()
+    ;(res.items || []).forEach((e) => {
+      if (e.tag) types.add(e.tag)
+    })
+    previewEntityTypes.value = [...types]
+  } catch (e) {
+    previewEntityTypes.value = []
+  }
+}
+
+async function loadPreview(page?: number) {
+  const p = page || previewPage.value
+  if (!knowledgeId.value && mode.value === 'preview') {
+    ElMessage.warning('请先选择知识库')
+    return
+  }
+  previewLoading.value = true
+  try {
+    const res = await getRelationPreview({
+      rel_type: previewRelType.value || null,
+      from_type: previewFromType.value || null,
+      to_type: previewToType.value || null,
+      keyword: previewKeyword.value || null,
+      page: p,
+      page_size: previewPageSize.value,
+    })
+    previewItems.value = res.items || []
+    previewTotal.value = res.total || 0
+    previewPage.value = res.page || p
+    renderPreviewGraph(previewItems.value)
+  } catch (e) {
+    clearPreviewGraph()
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+/** 实例三元组 → vis-network 图数据（节点=实例实体，边=relation 有向边） */
+async function renderPreviewGraph(items: RelationPreviewItem[]) {
+  const nodeMap = new Map<string, { id: string; label: string; tag: string | null }>()
+  const edges: VisEdge[] = []
+  items.forEach((t, i) => {
+    if (!nodeMap.has(t.from_id)) nodeMap.set(t.from_id, { id: t.from_id, label: t.from_name, tag: t.from_type })
+    if (!nodeMap.has(t.to_id)) nodeMap.set(t.to_id, { id: t.to_id, label: t.to_name, tag: t.to_type })
+    edges.push({
+      id: 'pre' + i,
+      from: t.from_id,
+      to: t.to_id,
+      label: t.relation,
+      arrows: { to: { enabled: true, scaleFactor: 0.7 } },
+      font: { color: '#606266', size: 12, face: 'Microsoft YaHei', strokeWidth: 0, background: '#ffffff' },
+      color: { color: '#9ca6b5', highlight: '#f56c6c' },
+      smooth: { enabled: true, type: 'dynamic', roundness: 0.5 },
+      selfReferenceSize: 28,
+    })
+  })
+  const nodes: GraphNodeModel[] = [...nodeMap.values()].map((n) => ({
+    id: n.id,
+    label: n.label,
+    tag: n.tag,
+    entity: null,
+    color: { background: colorForTag(n.tag), border: '#fff', highlight: { background: '#f56c6c', border: '#f56c6c' } },
+    font: { color: '#fff', size: 13, face: 'Microsoft YaHei' },
+    shape: 'box',
+    margin: { top: 6, bottom: 6, left: 8, right: 8 },
+    widthConstraint: { maximum: 140 },
+  }))
+  const hasData = nodes.length > 0
+  hasPreviewGraph.value = hasData
+  if (!hasData) return
+  const tags = [...nodeMap.values()].map((n) => n.tag)
+  buildPreviewLegend(tags)
+  await nextTick()
+  const container = previewGraphRef.value
+  if (!container) return
+  try {
+    if (!previewNetwork) {
+      const options: VisOptions = {
+        autoResize: true,
+        layout: { improvedLayout: true },
+        physics: {
+          stabilization: { iterations: 150 },
+          forceAtlas2Based: { gravitationalConstant: -60, centralGravity: 0.03, springLength: 120, springConstant: 0.08, avoidOverlap: 1 },
+        },
+        interaction: { hover: true, tooltipDelay: 150, dragNodes: true, dragView: true, zoomView: true },
+        nodes: { shape: 'box', font: { face: 'Microsoft YaHei' } },
+      }
+      previewNetwork = new Network(container, { nodes, edges }, options)
+      previewNetwork.on('click', (params) => {
+        if (params.nodes && params.nodes.length) {
+          openDetail(String(params.nodes[0]))
+        }
+      })
+      previewNetwork.on('dragEnd', () => {
+        previewNetwork?.redraw()
+      })
+    } else {
+      previewNetwork.setData({ nodes, edges })
+    }
+    previewNetwork.fit()
+  } catch (err) {
+    console.error('[GraphView] 实例预览渲染失败:', err)
+    hasPreviewGraph.value = false
+  }
+}
+
+function buildPreviewLegend(tags: Array<string | null | undefined>) {
+  const set = new Map<string, string>()
+  tags.forEach((t) => {
+    const key = (t || '').trim() || '未知'
+    if (!set.has(key)) set.set(key, colorForTag(t))
+  })
+  previewLegendItems.value = [...set.entries()].map(([tag, color]) => ({ tag, color }))
+}
+
+function clearPreviewGraph() {
+  hasPreviewGraph.value = false
+  previewLegendItems.value = []
+  if (previewNetwork) {
+    try {
+      previewNetwork.setData({ nodes: [], edges: [] })
+    } catch (e) { /* 忽略 */ }
+  }
+}
+
+function destroyPreviewGraph() {
+  if (previewNetwork) {
+    try { previewNetwork.destroy() } catch (e) { /* 忽略 */ }
+    previewNetwork = null
+  }
+}
+
 function buildLegend(tags: Array<string | null | undefined>) {
   const set = new Map<string, string>()
   tags.forEach((t) => {
@@ -302,66 +557,45 @@ function buildLegend(tags: Array<string | null | undefined>) {
   legendItems.value = [...set.entries()].map(([tag, color]) => ({ tag, color }))
 }
 
-/* ---------- G6 渲染 ---------- */
-async function renderGraph(data: GraphData, fitView: boolean) {
+/* ---------- vis-network 渲染（主图：搜索/知识库模式） ---------- */
+async function renderGraph(data: { nodes: GraphNodeModel[]; edges: VisEdge[] }, fitView: boolean) {
   if (!graphContainerRef.value) return
   await nextTick()
   const container = graphContainerRef.value
   if (!container || !container.clientWidth || !container.clientHeight) return
   hasGraph.value = true
   try {
-    if (!graph) {
-      const options: GraphOptions = {
-        container,
-        width: container.clientWidth,
-        height: container.clientHeight,
-        renderer: 'canvas',
-        fitView: true,
-        fitCenter: true,
-        layout: {
-          type: 'force',
-          linkDistance: 120,
-          nodeStrength: 80,
-          edgeStrength: 0.6,
-          preventOverlap: true,
-          nodeSize: 40,
-          alphaDecay: 0.05,
+    if (!network) {
+      const options: VisOptions = {
+        autoResize: true,
+        layout: { improvedLayout: true },
+        physics: {
+          stabilization: { iterations: 150 },
+          forceAtlas2Based: { gravitationalConstant: -60, centralGravity: 0.03, springLength: 120, springConstant: 0.08, avoidOverlap: 1 },
         },
-        defaultNode: {
-          type: 'circle',
-          size: 36,
-          style: { fill: '#5B8FF9', stroke: '#fff', lineWidth: 1 },
-          labelCfg: {
-            style: { fill: '#333', fontSize: 12 },
-          },
-        },
-        defaultEdge: {
-          type: 'line',
-          style: { stroke: '#9ca6b5', lineWidth: 1 },
-          labelCfg: {
-            autoRotate: true,
-            style: { fill: '#606266', fontSize: 11, background: { fill: '#ffffff', padding: [2, 4], radius: 2 } },
-          },
-        },
-        modes: {
-          default: ['drag-canvas', 'zoom-canvas', 'drag-node'],
-        },
+        interaction: { hover: true, tooltipDelay: 150, dragNodes: true, dragView: true, zoomView: true },
+        nodes: { shape: 'box', font: { face: 'Microsoft YaHei' } },
       }
-      graph = new G6.Graph(options)
-      graph.on('node:click', (e: IG6GraphEvent) => {
-        const model = e.item ? (e.item.getModel() as GraphNodeModel) : null
-        if (!model) return
-        const entityId = model.entity ? model.entity.entity_id : model.id
-        openDetail(entityId)
+      network = new Network(container, data, options)
+      network.on('click', (params) => {
+        if (params.nodes && params.nodes.length) {
+          const nodeId = String(params.nodes[0])
+          const node = data.nodes.find((n) => n.id === nodeId)
+          const entityId = node && node.entity ? node.entity.entity_id : nodeId
+          openDetail(entityId)
+        }
       })
+      network.on('dragEnd', () => {
+        network?.redraw()
+      })
+    } else {
+      network.setData(data)
     }
-    graph.changeData(data)
     if (fitView) {
-      graph.fitView([20, 20, 20, 20], { onlyOutOfViewPort: true }, false)
+      network.fit()
     }
-    graph.render()
   } catch (err) {
-    console.error('[GraphView] G6 渲染失败:', err)
+    console.error('[GraphView] vis-network 渲染失败:', err)
     ElMessage.error('图谱渲染失败，请重试')
     hasGraph.value = false
   }
@@ -370,10 +604,9 @@ async function renderGraph(data: GraphData, fitView: boolean) {
 function clearGraph() {
   hasGraph.value = false
   legendItems.value = []
-  if (graph) {
+  if (network) {
     try {
-      graph.changeData({ nodes: [], edges: [] })
-      graph.render()
+      network.setData({ nodes: [], edges: [] })
     } catch (e) {
       /* 忽略 */
     }
@@ -398,19 +631,25 @@ function onDrawerClosed() {
   detail.value = null
 }
 
+watch(mode, (v) => {
+  if (v === 'preview') onPreviewModeChange()
+  else clearPreviewGraph()
+})
+
 onMounted(() => {
   loadKnowledge()
 })
 
 onUnmounted(() => {
-  if (graph) {
+  if (network) {
     try {
-      graph.destroy()
+      network.destroy()
     } catch (e) {
       /* 忽略 */
     }
-    graph = null
+    network = null
   }
+  destroyPreviewGraph()
 })
 </script>
 
@@ -552,5 +791,25 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+.preview-panel {
+  margin-bottom: 12px;
+}
+.preview-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.preview-result {
+  font-size: 13px;
+  color: #909399;
+  margin-bottom: 10px;
+}
+.preview-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

@@ -37,6 +37,36 @@ from app.services.retrieval_service import RetrievalService
 router = APIRouter(tags=["知识图谱"])
 
 
+# ===================== 实例关系预览（Neo4j 查询） =====================
+
+@router.get("/knowledge/relations/preview/stats", response_model=ApiResponse[dict])
+def relation_preview_stats(
+    entity_type: Annotated[str | None, Query(description="实体类型（按源/目标标签过滤）")] = None,
+) -> ApiResponse[dict]:
+    """按关系类型统计 Neo4j 中实际存在的实例数量。"""
+    from app.services.graph_import_service import GraphImportService
+    return ApiResponse.ok(GraphImportService().relation_type_stats(entity_type=entity_type))
+
+
+@router.get("/knowledge/relations/preview", response_model=ApiResponse[dict])
+def relation_preview(
+    rel_type: Annotated[str | None, Query(description="关系类型（rel_type 精确匹配）")] = None,
+    from_type: Annotated[str | None, Query(description="源实体类型（标签）")] = None,
+    to_type: Annotated[str | None, Query(description="目标实体类型（标签）")] = None,
+    keyword: Annotated[str | None, Query(description="实体名关键字")] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> ApiResponse[dict]:
+    """按条件查询实例三元组（Neo4j REL 关系）。"""
+    from app.services.graph_import_service import GraphImportService
+    return ApiResponse.ok(
+        GraphImportService().relation_instances(
+            rel_type=rel_type, from_type=from_type, to_type=to_type,
+            keyword=keyword, page=page, page_size=page_size,
+        )
+    )
+
+
 # ===================== 知识库 CRUD（直接操作 model） =====================
 
 @router.post("/knowledge", response_model=ApiResponse[dict])

@@ -281,6 +281,121 @@ class GraphImportService:
             r["to_name"] = r.get("to_name") or entity_names.get(r["to"]) or r["to"]
         return {"entities": entities, "relations": relations}
 
+    # ===================== 实例关系预览 =====================
+
+    def relation_type_stats(self, entity_type: str | None = None) -> dict[str, Any]:
+        """按关系类型统计实例数量（Neo4j 中实际存在的 REL.rel_type）。
+
+        entity_type 非空时按实体类型（标签）过滤源或目标。
+        返回 {"items": [{"rel_type", "count"}], "total"}。
+        """
+        if entity_type:
+            label = _quote_label(entity_type.strip())
+            cypher = (
+                f"MATCH (s:KgmsEntity:{label})-[r:REL]->(o:KgmsEntity) "
+                "RETURN r.rel_type AS rel_type, count(r) AS count "
+                "ORDER BY count DESC LIMIT 200"
+            )
+        else:
+            cypher = (
+                "MATCH (s:KgmsEntity)-[r:REL]->(o:KgmsEntity) "
+                "RETURN r.rel_type AS rel_type, count(r) AS count "
+                "ORDER BY count DESC LIMIT 200"
+            )
+        try:
+            rows = self.client.execute_read(cypher)
+        except Exception as exc:  # noqa: BLE001 - Neo4j 不可用降级为空
+            logger.warning("关系类型统计失败（降级为空）: %s", exc)
+            return {"items": [], "total": 0}
+        items = [
+            {"rel_type": str(r.get("rel_type") or "unknown"), "count": int(r.get("count") or 0)}
+            for r in rows
+        ]
+        return {"items": items, "total": len(items)}
+
+    def relation_instances(
+        self,
+        rel_type: str | None = None,
+        from_type: str | None = None,
+        to_type: str | None = None,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        """按条件查询实例三元组（Neo4j REL 关系）。
+
+        rel_type: 关系类型（r.rel_type 精确匹配）
+        from_type / to_type: 源/目标实体类型（标签过滤，IN labels()）
+        keyword: 源或目标实体名包含关键字
+        返回 {"items": [{from_id, from_name, from_type, relation, to_id, to_name,
+                          to_type, source_doc_id}], "total", "page", "page_size"}。
+        """
+        page = max(1, int(page or 1))
+        page_size = max(1, min(100, int(page_size or 20)))
+        where: list[str] = []
+        params: dict[str, Any] = {}
+        if rel_type:
+            where.append("r.rel_type = $rel_type")
+            params["rel_type"] = rel_type.strip()
+        if from_type:
+            where.append("$from_type IN labels(s)")
+            params["from_type"] = from_type.strip()
+        if to_type:
+            where.append("$to_type IN labels(o)")
+            params["to_type"] = to_type.strip()
+        if keyword:
+            kw = keyword.strip()
+            where.append("(s.name CONTAINS $keyword OR o.name CONTAINS $keyword)")
+            params["keyword"] = kw
+        where_clause = ("WHERE " + " AND ".join(where)) if where else ""
+
+        base = (
+            "MATCH (s:KgmsEntity)-[r:REL]->(o:KgmsEntity) "
+            f"{where_clause} "
+        )
+        try:
+            count_rows = self.client.execute_read(
+                base + "RETURN count(r) AS total", params,
+            )
+            total = int(count_rows[0].get("total") or 0) if count_rows else 0
+            rows = self.client.execute_read(
+                base
+                + "RETURN s.entity_id AS from_id, s.name AS from_name, labels(s) AS from_labels, "
+                + "r.rel_type AS relation, r.source_doc_id AS source_doc_id, "
+                + "o.entity_id AS to_id, o.name AS to_name, labels(o) AS to_labels "
+                + "ORDER BY s.name SKIP $skip LIMIT $limit",
+                {**params, "skip": (page - 1) * page_size, "limit": page_size},
+            )
+        except Exception as exc:  # noqa: BLE001 - Neo4j 不可用降级为空
+            logger.warning("实例关系查询失败（降级为空）: %s", exc)
+            return {"items": [], "total": 0, "page": page, "page_size": page_size}
+
+        items = [
+            {
+                "from_id": r.get("from_id"),
+                "from_name": r.get("from_name") or r.get("from_id"),
+                "from_type": self._pick_type_label(r.get("from_labels")),
+                "relation": str(r.get("relation") or "unknown"),
+                "to_id": r.get("to_id"),
+                "to_name": r.get("to_name") or r.get("to_id"),
+                "to_type": self._pick_type_label(r.get("to_labels")),
+                "source_doc_id": r.get("source_doc_id"),
+            }
+            for r in rows
+        ]
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+    @staticmethod
+    def _pick_type_label(labels: Any) -> str | None:
+        """从节点 labels 中提取中文类型标签（排除公共标签 KgmsEntity）。"""
+        if not labels:
+            return None
+        for label in labels:
+            text = str(label)
+            if text != COMMON_ENTITY_LABEL:
+                return text
+        return None
+
     # ===================== 内部实现 =====================
 
     def _get_file(self, file_id: str) -> FileInfo:
@@ -579,4 +694,3 @@ class GraphImportService:
 
 
 graph_import_service: GraphImportService = GraphImportService()
-
