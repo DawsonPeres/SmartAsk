@@ -4,10 +4,6 @@
 
 文件维护（MinIO+MySQL）→ 切分/抽取/整理 → 审核/关系维护 → CSV 导出 → 入 Neo4j → 问答/检索/答案生成/知识展示 → Neo4j Schema 维护。
 
-## 与 kgms_graph 的关系
-
-本平台**与 kgms_graph 零代码关联**（不 import、不引用 kgms 任何模块）。kgms_graph 的抽取/切分能力在本项目内自包含实现；kgms 既有图谱数据通过 HTTP/数据层读取消费（可选）。
-
 ## 技术栈
 
 - FastAPI + Pydantic v2：HTTP API + WebSocket
@@ -57,10 +53,10 @@ python scripts/run.py          # 启动服务
 
 | 服务 | 地址 | 账号 | 说明 |
 |---|---|---|---|
-| MySQL | 127.0.0.1:3306（docker mysql） | root/123456 | 库 kg_rag |
-| Redis | 127.0.0.1:6379（docker redis） | - | |
-| MinIO（大数据平台） | 10.73.188.11:9000 | chelianguser/chelianguser@359 | bucket: cheliangpython |
-| Neo4j | 127.0.0.1:7687（docker） | neo4j/neo4j123 | |
-| Milvus | 127.0.0.1:19530（docker milvus-standalone） | - | |
-| MinerU | 10.73.61.45:24360 | - | 解析服务（file_parse 同步/tasks 异步） |
-| LLM | 192.168.1.53:9998/v1 | sk-xxx | Qwen 兼容接口 |
+| MySQL | | | 库 kg_rag |
+| Redis | | - | |
+| MinIO（大数据平台） | | | bucket: cheliangpython |
+| Neo4j | |  | |
+| Milvus |  | - | |
+| MinerU | | - | 解析服务（file_parse 同步/tasks 异步） |
+| LLM | | sk-xxx | Qwen 兼容接口 |
