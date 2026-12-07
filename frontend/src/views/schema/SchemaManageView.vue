@@ -474,7 +474,7 @@ async function renderSchemaGraph() {
           forceAtlas2Based: {
             gravitationalConstant: -80,
             centralGravity: 0.02,
-            springLength: 150,
+            springLength: 250,
             springConstant: 0.08,
             avoidOverlap: 1,
           },
