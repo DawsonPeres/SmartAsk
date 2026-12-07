@@ -25,6 +25,8 @@ export interface RuleTemplateUpdateReq {
 export interface RuleItemResp {
   id: number
   template_code: string
+  link_code?: string | null
+  link_name?: string | null
   entity_type: string
   attr_name?: string | null
   rule_text?: string | null
@@ -40,6 +42,8 @@ export interface RuleItemResp {
 
 export interface RuleItemCreateReq {
   template_code: string
+  link_code?: string | null
+  link_name?: string | null
   entity_type: string
   attr_name?: string | null
   rule_text?: string | null
@@ -51,6 +55,8 @@ export interface RuleItemCreateReq {
 }
 
 export interface RuleItemUpdateReq {
+  link_code?: string | null
+  link_name?: string | null
   entity_type?: string | null
   attr_name?: string | null
   rule_text?: string | null

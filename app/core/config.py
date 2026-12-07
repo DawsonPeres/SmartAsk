@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # ===================== Neo4j =====================
     neo4j_uri: str = Field(default="bolt://127.0.0.1:7687")
     neo4j_username: str = Field(default="neo4j")
-    neo4j_password: str = Field(default="neo4j123")
+    neo4j_password: str = Field(default="12345678")
     neo4j_database: str = Field(default="neo4j")
     neo4j_write_enabled: bool = Field(default=True)
 

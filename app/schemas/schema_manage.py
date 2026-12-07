@@ -1,6 +1,8 @@
 """Neo4j Schema 管理相关请求与响应模型。"""
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -81,3 +83,61 @@ class SchemaUpdateReq(BaseModel):
     relation_code: str | None = Field(default=None, description="关系编码")
     from_type: str | None = Field(default=None, description="起始实体类型")
     to_type: str | None = Field(default=None, description="目标实体类型")
+
+
+# ===================== Schema 链路 =====================
+
+class LinkCreateReq(BaseModel):
+    """新增 schema 链路请求。"""
+
+    link_code: str = Field(description="链路编码（唯一）")
+    link_name: str = Field(description="链路名称")
+    link_order: list[str] = Field(description="链路有序概念编码列表")
+    description: str | None = Field(default=None, description="链路说明")
+
+
+class LinkUpdateReq(BaseModel):
+    """更新 schema 链路请求（字段均可选）。"""
+
+    link_name: str | None = Field(default=None, description="链路名称")
+    link_order: list[str] | None = Field(default=None, description="链路有序概念编码列表")
+    description: str | None = Field(default=None, description="链路说明")
+    status: int | None = Field(default=None, ge=0, le=1, description="状态 1-启用 0-停用")
+
+
+class LinkResp(BaseModel):
+    """链路响应。"""
+
+    link_id: int = Field(description="链路 ID")
+    link_code: str = Field(description="链路编码")
+    link_name: str = Field(description="链路名称")
+    description: str | None = Field(default=None, description="链路说明")
+    link_order: list[str] = Field(default_factory=list, description="链路有序概念编码列表")
+    status: int = Field(description="状态 1-启用 0-停用")
+    create_at: datetime | None = Field(default=None, description="创建时间")
+    update_at: datetime | None = Field(default=None, description="更新时间")
+
+
+class LinkConceptAttr(BaseModel):
+    """链路中概念的属性定义。"""
+
+    attribute_name: str = Field(description="属性名")
+    attribute_type: str = Field(default="string", description="属性类型")
+    value_domain: str | None = Field(default=None, description="值域")
+    edge_attributes: str | None = Field(default=None, description="边属性")
+
+
+class LinkConcept(BaseModel):
+    """链路中一个概念。"""
+
+    type_code: str = Field(description="概念编码")
+    type_name: str = Field(description="概念名称")
+    description: str | None = Field(default=None, description="概念说明")
+    attributes: list[LinkConceptAttr] = Field(default_factory=list, description="概念属性列表")
+
+
+class LinkDetailResp(BaseModel):
+    """链路详情响应（链路 + 有序概念列表）。"""
+
+    link: LinkResp = Field(description="链路信息")
+    concepts: list[LinkConcept] = Field(default_factory=list, description="链路有序概念列表（含属性）")

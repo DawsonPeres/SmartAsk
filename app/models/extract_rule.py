@@ -67,6 +67,17 @@ class ExtractRuleItem(Base, BaseEntity):
         index=True,
         comment="所属模板编码",
     )
+    link_code: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+        comment="所属 schema 链路编码（如 FAILURE_CHAIN）",
+    )
+    link_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="schema 链路名称（如 故障链路）",
+    )
     entity_type: Mapped[str] = mapped_column(
         String(128),
         nullable=False,

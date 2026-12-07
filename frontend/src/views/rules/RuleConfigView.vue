@@ -59,6 +59,12 @@
             <el-button type="primary" size="small" :icon="Plus" @click="openCreateItem">新增规则项</el-button>
           </div>
           <el-table :data="detail.items" v-loading="itemsLoading" border class="items-table">
+            <el-table-column label="链路" min-width="100" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-tag v-if="row.link_name" size="small" type="info">{{ row.link_name }}</el-tag>
+                <span v-else class="text-secondary">-</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="entity_type" label="实体类型" min-width="110" show-overflow-tooltip />
             <el-table-column prop="attr_name" label="属性名" min-width="100" show-overflow-tooltip />
             <el-table-column prop="rule_text" label="规则文本" min-width="160" show-overflow-tooltip />
@@ -124,26 +130,58 @@
       width="640px"
     >
       <el-form ref="itemFormRef" :model="itemForm" :rules="itemRules" label-width="90px">
-        <el-form-item label="实体类型" prop="entity_type">
-          <el-input v-model="itemForm.entity_type" placeholder="请输入实体类型（必填）" />
+        <el-form-item label="Schema链路" prop="link_code">
+          <el-select
+            v-model="itemForm.link_code"
+            placeholder="请选择 Schema 链路（可选）"
+            clearable
+            :loading="linksLoading"
+            @change="onLinkChange"
+          >
+            <el-option v-for="l in links" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="概念" prop="entity_type">
+          <el-select
+            v-model="itemForm.entity_type"
+            placeholder="请选择链路中的概念（必填）"
+            filterable
+            :disabled="!linkConcepts.length"
+            @change="onConceptChange"
+          >
+            <el-option v-for="c in linkConcepts" :key="c.type_code" :value="c.type_name" :label="c.type_name" />
+          </el-select>
         </el-form-item>
         <el-form-item label="属性名" prop="attr_name">
-          <el-input v-model="itemForm.attr_name" placeholder="请输入属性名" />
+          <el-select
+            v-model="itemForm.attr_name"
+            placeholder="请选择该概念的属性（可选，留空表示概念本身）"
+            clearable
+            filterable
+            :disabled="!selectedConceptAttrs.length"
+          >
+            <el-option v-for="a in selectedConceptAttrs" :key="a" :value="a" :label="a" />
+          </el-select>
         </el-form-item>
         <el-form-item label="规则文本" prop="rule_text">
-          <el-input v-model="itemForm.rule_text" type="textarea" :rows="2" placeholder="请输入规则文本" />
+          <el-input v-model="itemForm.rule_text" type="textarea" :rows="2" placeholder="请输入抽取提示词规则，如：从『问题描述』中抽取故障现象" />
         </el-form-item>
         <el-form-item label="新规则文本" prop="new_rule_text">
-          <el-input v-model="itemForm.new_rule_text" type="textarea" :rows="2" placeholder="请输入新规则文本" />
+          <el-input v-model="itemForm.new_rule_text" type="textarea" :rows="2" placeholder="请输入新的抽取规则（可选）" />
         </el-form-item>
         <el-form-item label="补充规则" prop="supplement_rule">
-          <el-input v-model="itemForm.supplement_rule" type="textarea" :rows="2" placeholder="请输入补充规则" />
+          <el-input v-model="itemForm.supplement_rule" type="textarea" :rows="2" placeholder="请输入补充抽取规则（可选）" />
         </el-form-item>
         <el-form-item label="处理方式" prop="process_mode">
-          <el-input v-model="itemForm.process_mode" placeholder="请输入处理方式" />
+          <el-select v-model="itemForm.process_mode" placeholder="请选择处理方式（可选）" clearable>
+            <el-option value="抽取原文" label="抽取原文" />
+            <el-option value="抽取原文片段" label="抽取原文片段" />
+            <el-option value="模型总结" label="模型总结" />
+            <el-option value="表达式规则" label="表达式规则" />
+          </el-select>
         </el-form-item>
         <el-form-item label="示例文本" prop="sample_text">
-          <el-input v-model="itemForm.sample_text" type="textarea" :rows="3" placeholder="请输入示例文本" />
+          <el-input v-model="itemForm.sample_text" type="textarea" :rows="3" placeholder="请输入示例文本（可选，用于 few-shot 对齐）" />
         </el-form-item>
         <el-form-item label="排序" prop="sort_order">
           <el-input-number v-model="itemForm.sort_order" :min="0" :max="9999" />
@@ -202,7 +240,52 @@ import {
   deleteRuleItem,
   importRuleXlsx,
 } from '@/api/rule'
+import { listLinks, getLinkDetail } from '@/api/schema'
 import type { RuleTemplateResp, RuleItemResp, RuleTemplateDetail, RuleImportResp } from '@/types/rule'
+import type { LinkResp, LinkConcept } from '@/types/schema'
+
+// ========== Schema 链路（规则项选择） ==========
+const links = ref<LinkResp[]>([])
+const linksLoading = ref(false)
+const linkConcepts = ref<LinkConcept[]>([])
+const selectedConceptAttrs = ref<string[]>([])
+
+async function loadLinks() {
+  linksLoading.value = true
+  try {
+    const data = await listLinks()
+    links.value = data.links || []
+  } catch {
+    /* 已提示 */
+  } finally {
+    linksLoading.value = false
+  }
+}
+
+async function onLinkChange(linkCode?: string) {
+  linkConcepts.value = []
+  selectedConceptAttrs.value = []
+  itemForm.entity_type = ''
+  itemForm.attr_name = ''
+  if (!linkCode) return
+  try {
+    const data = await getLinkDetail(linkCode)
+    linkConcepts.value = data.concepts || []
+    itemForm.link_name = data.link?.link_name ?? ''
+  } catch {
+    /* 已提示 */
+  }
+}
+
+function onConceptChange(typeName?: string) {
+  selectedConceptAttrs.value = []
+  itemForm.attr_name = ''
+  if (!typeName) return
+  const concept = linkConcepts.value.find(c => c.type_name === typeName)
+  if (concept) {
+    selectedConceptAttrs.value = (concept.attributes || []).map(a => a.attribute_name)
+  }
+}
 
 // ========== 模板列表（左侧） ==========
 const templates = ref<RuleTemplateResp[]>([])
@@ -355,6 +438,8 @@ const itemSaving = ref(false)
 const itemFormRef = ref<FormInstance>()
 const itemForm = reactive({
   id: 0,
+  link_code: '',
+  link_name: '',
   entity_type: '',
   attr_name: '',
   rule_text: '',
@@ -372,6 +457,8 @@ const itemRules: FormRules = {
 function resetItemForm(mode: ItemFormMode, item?: RuleItemResp) {
   itemFormMode.value = mode
   itemForm.id = item?.id ?? 0
+  itemForm.link_code = item?.link_code ?? ''
+  itemForm.link_name = item?.link_name ?? ''
   itemForm.entity_type = item?.entity_type ?? ''
   itemForm.attr_name = item?.attr_name ?? ''
   itemForm.rule_text = item?.rule_text ?? ''
@@ -389,12 +476,26 @@ function openCreateItem() {
     return
   }
   resetItemForm('create')
+  linkConcepts.value = []
+  selectedConceptAttrs.value = []
+  loadLinks()
   itemFormRef.value?.clearValidate?.()
   itemDialogVisible.value = true
 }
 
 function openEditItem(item: RuleItemResp) {
   resetItemForm('edit', item)
+  linkConcepts.value = []
+  selectedConceptAttrs.value = []
+  loadLinks()
+  // 若已有链路，加载链路概念以还原属性下拉
+  if (item.link_code) {
+    getLinkDetail(item.link_code).then((data) => {
+      linkConcepts.value = data.concepts || []
+      itemForm.link_name = data.link?.link_name ?? item.link_name ?? ''
+      onConceptChange(itemForm.entity_type)
+    }).catch(() => { /* 已提示 */ })
+  }
   itemFormRef.value?.clearValidate?.()
   itemDialogVisible.value = true
 }
@@ -405,6 +506,8 @@ async function submitItemForm() {
   itemSaving.value = true
   try {
     const payload = {
+      link_code: itemForm.link_code || null,
+      link_name: itemForm.link_name || null,
       entity_type: itemForm.entity_type,
       attr_name: itemForm.attr_name || null,
       rule_text: itemForm.rule_text || null,

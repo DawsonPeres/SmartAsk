@@ -23,11 +23,16 @@ from app.core.response import ApiResponse, PageData
 from app.schemas.common import PageReq
 from app.schemas.schema_manage import (
     EntityTypeCreateReq,
+    LinkCreateReq,
+    LinkDetailResp,
+    LinkResp,
+    LinkUpdateReq,
     RelationTypeCreateReq,
     SchemaMappingReq,
     SchemaUpdateReq,
 )
 from app.services.neo4j_schema_service import Neo4jSchemaService
+from app.services.schema_link_service import SchemaLinkService
 
 router = APIRouter(prefix="/knowledge/schema", tags=["图谱 Schema 管理"])
 
@@ -158,3 +163,66 @@ def migrate_schema(
 ) -> ApiResponse[dict]:
     """执行 Schema 迁移（传入 V 前缀脚本名，为空则执行默认迁移）。"""
     return ApiResponse.ok(Neo4jSchemaService().migrate(migration_script))
+
+
+# ---------------------------------------------------------------------------
+# Schema 链路（抽取规则配置用）
+# ---------------------------------------------------------------------------
+
+def _link_service() -> SchemaLinkService:
+    """链路服务实例（无参构造）。"""
+    return SchemaLinkService()
+
+
+@router.get("/links", response_model=ApiResponse[dict])
+def list_links() -> ApiResponse[dict]:
+    """查询全部启用链路（含 link_order 概念编码列表）。"""
+    return ApiResponse.ok(_link_service().list_links())
+
+
+@router.get("/links/{link_code}", response_model=ApiResponse[LinkDetailResp])
+def get_link_detail(
+    link_code: str,
+) -> ApiResponse[LinkDetailResp]:
+    """链路详情：链路信息 + 有序概念列表（每个概念含其属性定义）。"""
+    return ApiResponse.ok(_link_service().get_link_detail(link_code))
+
+
+@router.post("/links", response_model=ApiResponse[LinkResp])
+def create_link(
+    req: LinkCreateReq,
+) -> ApiResponse[LinkResp]:
+    """新增 schema 链路。"""
+    return ApiResponse.ok(
+        _link_service().create_link(
+            link_code=req.link_code,
+            link_name=req.link_name,
+            link_order=req.link_order,
+            description=req.description,
+        )
+    )
+
+
+@router.put("/links/{link_code}", response_model=ApiResponse[LinkResp])
+def update_link(
+    link_code: str,
+    req: LinkUpdateReq,
+) -> ApiResponse[LinkResp]:
+    """更新 schema 链路。"""
+    return ApiResponse.ok(
+        _link_service().update_link(
+            link_code=link_code,
+            link_name=req.link_name,
+            link_order=req.link_order,
+            description=req.description,
+            status=req.status,
+        )
+    )
+
+
+@router.delete("/links/{link_code}", response_model=ApiResponse[dict])
+def delete_link(
+    link_code: str,
+) -> ApiResponse[dict]:
+    """删除 schema 链路（逻辑删除）。"""
+    return ApiResponse.ok(_link_service().delete_link(link_code))

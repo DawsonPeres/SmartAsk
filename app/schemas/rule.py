@@ -38,6 +38,8 @@ class RuleItemCreateReq(BaseModel):
     """新增抽取规则项请求。"""
 
     template_code: str = Field(description="所属模板编码")
+    link_code: str | None = Field(default=None, description="所属 schema 链路编码")
+    link_name: str | None = Field(default=None, description="schema 链路名称")
     entity_type: str = Field(description="抽取要素（实体类型）")
     attr_name: str | None = Field(default=None, description="属性名")
     rule_text: str | None = Field(default=None, description="抽取规则")
@@ -51,6 +53,8 @@ class RuleItemCreateReq(BaseModel):
 class RuleItemUpdateReq(BaseModel):
     """更新抽取规则项请求（字段均可选）。"""
 
+    link_code: str | None = Field(default=None, description="所属 schema 链路编码")
+    link_name: str | None = Field(default=None, description="schema 链路名称")
     entity_type: str | None = Field(default=None, description="抽取要素（实体类型）")
     attr_name: str | None = Field(default=None, description="属性名")
     rule_text: str | None = Field(default=None, description="抽取规则")
@@ -67,6 +71,8 @@ class RuleItemResp(BaseModel):
 
     id: int = Field(description="规则项 ID")
     template_code: str = Field(description="所属模板编码")
+    link_code: str | None = Field(default=None, description="所属 schema 链路编码")
+    link_name: str | None = Field(default=None, description="schema 链路名称")
     entity_type: str = Field(description="抽取要素（实体类型）")
     attr_name: str | None = Field(default=None, description="属性名")
     rule_text: str | None = Field(default=None, description="抽取规则")

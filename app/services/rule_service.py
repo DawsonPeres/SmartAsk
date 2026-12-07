@@ -10,6 +10,7 @@ from app.connectors.mysql import SessionLocal
 from app.core.exceptions import InvalidParamsError, NotFoundError, SmartAskError
 from app.core.logging import get_logger
 from app.models.extract_rule import ExtractRuleItem, ExtractRuleTemplate
+from app.models.graph_schema import GraphSchemaLink
 
 logger = get_logger("services.rule")
 
@@ -183,7 +184,7 @@ class RuleService:
     # ---------------- 规则项 CRUD ----------------
 
     def add_item(self, req: Any) -> dict[str, Any]:
-        """新增规则项。所属模板必须存在且启用。
+        """新增规则项。所属模板必须存在且启用；link_code 存在时校验链路有效。
 
         返回规则项 dict。
         """
@@ -197,8 +198,14 @@ class RuleService:
             template = self._get_template(db, code)
             if template.status != 1:
                 raise InvalidParamsError(f"模板未启用: {code}")
+            link_code = str((req.link_code or "")).strip() or None
+            link_name = str((req.link_name or "")).strip() or None
+            if link_code:
+                self._validate_link(db, link_code)
             item = ExtractRuleItem(
                 template_code=code,
+                link_code=link_code,
+                link_name=link_name,
                 entity_type=entity_type,
                 attr_name=req.attr_name,
                 rule_text=req.rule_text,
@@ -244,6 +251,14 @@ class RuleService:
                         item.entity_type = value
                     else:
                         setattr(item, field, data[field])
+            if "link_code" in data:
+                value = str(data["link_code"] or "").strip() or None
+                if value != item.link_code:
+                    self._validate_link(db, value) if value else None
+                item.link_code = value
+            if "link_name" in data:
+                value = str(data["link_name"] or "").strip() or None
+                item.link_name = value
             if "sort_order" in data and data["sort_order"] is not None:
                 item.sort_order = int(data["sort_order"])
             if "status" in data and data["status"] is not None:
@@ -426,6 +441,8 @@ class RuleService:
         return {
             "id": item.id,
             "template_code": item.template_code,
+            "link_code": item.link_code,
+            "link_name": item.link_name,
             "entity_type": item.entity_type,
             "attr_name": item.attr_name,
             "rule_text": item.rule_text,
@@ -438,6 +455,19 @@ class RuleService:
             "create_at": item.create_at,
             "update_at": item.update_at,
         }
+
+    def _validate_link(self, db: Any, link_code: str) -> None:
+        """校验链路存在且启用，不存在抛 InvalidParamsError。"""
+        link = db.scalar(
+            select(GraphSchemaLink).where(
+                GraphSchemaLink.link_code == link_code,
+                GraphSchemaLink.is_deleted == 0,
+            ),
+        )
+        if link is None:
+            raise InvalidParamsError(f"schema 链路不存在: {link_code}")
+        if link.status != 1:
+            raise InvalidParamsError(f"schema 链路未启用: {link_code}")
 
     def _template_code_for_sheet(self, sheet_name: str) -> str:
         """sheet 名 -> 模板编码（供导入使用）。"""

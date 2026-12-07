@@ -75,3 +75,53 @@ export interface SchemaMappingItem {
   target_property?: string | null
   mapping_rule?: Record<string, unknown> | string | null
 }
+
+/** Schema 链路（抽取规则配置用） */
+
+export interface LinkResp {
+  link_id: number
+  link_code: string
+  link_name: string
+  description?: string | null
+  link_order: string[]
+  status: number
+  create_at?: string | null
+  update_at?: string | null
+}
+
+export interface LinkConceptAttr {
+  attribute_name: string
+  attribute_type: string
+  value_domain?: string | null
+  edge_attributes?: string | null
+}
+
+export interface LinkConcept {
+  type_code: string
+  type_name: string
+  description?: string | null
+  attributes: LinkConceptAttr[]
+}
+
+export interface LinkDetailResp {
+  link: LinkResp
+  concepts: LinkConcept[]
+}
+
+export interface LinkCreateReq {
+  link_code: string
+  link_name: string
+  link_order: string[]
+  description?: string | null
+}
+
+export interface LinkUpdateReq {
+  link_name?: string | null
+  link_order?: string[] | null
+  description?: string | null
+  status?: number | null
+}
+
+export interface LinksResp {
+  links: LinkResp[]
+}

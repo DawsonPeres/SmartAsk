@@ -4,6 +4,11 @@ import type { PageData } from '@/types/common'
 import type {
   EntityTypeCreateReq,
   EntityTypeResp,
+  LinkCreateReq,
+  LinkDetailResp,
+  LinkResp,
+  LinksResp,
+  LinkUpdateReq,
   RelationTypeCreateReq,
   RelationTypeResp,
   SchemaMappingItem,
@@ -50,4 +55,26 @@ export function createMapping(data: SchemaMappingReq) {
 
 export function migrateSchema(migrationScript = '') {
   return post<Record<string, unknown>>('/knowledge/schema/migrate', { migration_script: migrationScript })
+}
+
+/** Schema 链路（抽取规则配置用） */
+
+export function listLinks() {
+  return get<LinksResp>('/knowledge/schema/links')
+}
+
+export function getLinkDetail(linkCode: string) {
+  return get<LinkDetailResp>(`/knowledge/schema/links/${linkCode}`)
+}
+
+export function createLink(data: LinkCreateReq) {
+  return post<LinkResp>('/knowledge/schema/links', data)
+}
+
+export function updateLink(linkCode: string, data: LinkUpdateReq) {
+  return put<LinkResp>(`/knowledge/schema/links/${linkCode}`, data)
+}
+
+export function deleteLink(linkCode: string) {
+  return del<Record<string, unknown>>(`/knowledge/schema/links/${linkCode}`)
 }

@@ -116,3 +116,42 @@ class GraphSchemaMapping(Base, BaseEntity):
         nullable=True,
         comment="映射规则（JSON）",
     )
+
+
+class GraphSchemaLink(Base, BaseEntity):
+    """图谱 Schema 链路：一组有序概念的抽取链路。
+
+    链路编码唯一（link_code），link_order 为有序概念编码列表（JSON 数组），
+    用于抽取规则配置时先选链路、再为链路上各概念/属性维护规则。
+    """
+
+    __tablename__ = "graph_schema_link"
+
+    link_code: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        unique=True,
+        comment="链路编码（唯一）",
+    )
+    link_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        comment="链路名称",
+    )
+    description: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="链路说明",
+    )
+    link_order: Mapped[list | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment="链路有序概念编码列表（JSON 数组）",
+    )
+    status: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text('1'),
+        comment="状态 1-启用 0-停用",
+    )

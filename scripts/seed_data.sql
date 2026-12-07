@@ -1,8 +1,9 @@
--- SmartAsk 初始化数据：意图分类 / 默认 Schema
+-- SmartAsk 初始化数据：意图分类 / 图谱 Schema（依据《通用图谱_1013图谱模式报告》）
 -- 执行（务必显式 utf8mb4 防中文乱码）：
 --   docker exec -i mysql sh -c 'mysql -uroot -p123456 --default-character-set=utf8mb4 kg_rag' < seed_data.sql
 
 -- ============ 意图分类 ============
+DELETE FROM qa_intent_category;
 INSERT INTO qa_intent_category (intent_code, intent_name, sort, status, description) VALUES
 ('fault_emergency', '故障应急', 1, 1, '故障应急处置知识查询'),
 ('components', '部件结构', 2, 1, '部件结构与组成查询'),
@@ -12,43 +13,73 @@ INSERT INTO qa_intent_category (intent_code, intent_name, sort, status, descript
 ('component_operating', '设备工装操作知识', 6, 1, '设备工装操作指导'),
 ('chitchat', '普通问答', 7, 1, '闲聊与通用问答');
 
--- ============ 默认 Schema：实体类型 ============
-INSERT INTO graph_entity_type (type_name, type_code, description, status) VALUES
-('失效模式（故障现象）', 'FAILURE_MODE', '故障现象实体', 1),
-('故障原因', 'FAULT_CAUSE', '故障原因实体', 1),
-('故障原理逻辑', 'FAULT_LOGIC', '故障原理与逻辑实体', 1),
-('故障处置思路与措施', 'FAULT_MEASURE', '故障处置措施实体', 1),
-('故障分类', 'FAULT_CATEGORY', '故障分类实体', 1),
-('相关案例', 'RELATED_CASE', '相关案例实体', 1),
-('故障代码', 'FAULT_CODE', '故障代码实体', 1),
-('检查方式', 'CHECK_METHOD', '检查方式实体', 1),
-('检查项点', 'CHECK_ITEM', '检查项点实体', 1),
-('检修修程', 'MAINTENANCE_LEVEL', '检修修程实体', 1),
-('设备工装操作', 'EQUIPMENT_OPERATION', '设备工装操作实体', 1),
-('管理规范', 'MANAGEMENT_RULE', '管理规范实体', 1),
-('通知', 'NOTICE', '通知实体', 1),
-('相关附件', 'RELATED_ATTACHMENT', '相关附件实体', 1),
-('责任部门', 'RESPONSIBLE_DEPT', '责任部门实体', 1),
-('业务板块', 'BUSINESS_BOARD', '业务板块实体', 1),
-('信息化系统操作', 'SYSTEM_OPERATION', '信息化系统操作实体', 1),
-('图片', 'IMAGE', '图片实体', 1);
+-- ============ 图谱 Schema：实体类型（29 个概念，attributes 为文档定义属性） ============
+DELETE FROM graph_entity_type;
+INSERT INTO graph_entity_type (type_name, type_code, description, attributes, status, create_at, update_at, is_deleted) VALUES
+('质量信息', 'QUALITY_INFO', '列车质量信息实体', '[]', 1, NOW(), NOW(), 0),
+('状态', 'STATUS', '状态实体（含自身ID/状态类型/注意事项/运行影响等）', '[{"attribute_name": "自身ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "状态类型", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "父ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "层级", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "注意事项", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "作业项ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "运行影响", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "节点描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "子回路失效隔离操作后PHMCODE", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "相关参数", "attribute_type": "object", "value_domain": "实时参数", "edge_attributes": null}, {"attribute_name": "操作步骤", "attribute_type": "object", "value_domain": "操作", "edge_attributes": null}, {"attribute_name": "再次确认", "attribute_type": "object", "value_domain": "状态", "edge_attributes": null}, {"attribute_name": "处置措施", "attribute_type": "object", "value_domain": "故障处置思路与措施", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('子回路失效', 'SUB_LOOP_FAILURE', '子回路失效实体', '[{"attribute_name": "子回路失效描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "子回路失效-故障现象", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "子回路失效-检查处置方案", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "子回路失效状态确认PHMCODE", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "失效状态", "attribute_type": "object", "value_domain": "状态", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('系列平台', 'SERIES_PLATFORM', '列车系列平台实体', '[{"attribute_name": "包含", "attribute_type": "object", "value_domain": "技术平台", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('列号', 'TRAIN_NUMBER', '列车列号实体', '[{"attribute_name": "关联信息", "attribute_type": "object", "value_domain": "拆装履历、质量信息、故障信息", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('系统', 'SYSTEM', '列车系统实体（含 FUNCODE/子系统/部件）', '[{"attribute_name": "FUNCODE", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "发生故障", "attribute_type": "object", "value_domain": "失效模式（故障现象）", "edge_attributes": null}, {"attribute_name": "子系统", "attribute_type": "object", "value_domain": "系统", "edge_attributes": null}, {"attribute_name": "包含", "attribute_type": "object", "value_domain": "部件", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('信息化系统操作', 'SYSTEM_OPERATION', '信息化系统操作实体', '[{"attribute_name": "系统介绍", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "上线时间", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "系统描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "相关附件", "attribute_type": "object", "value_domain": "相关附件", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('故障原因', 'FAULT_CAUSE', '故障原因实体', '[{"attribute_name": "关联描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "传导链", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "原因描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "加改信息", "attribute_type": "object", "value_domain": "加改通知", "edge_attributes": null}, {"attribute_name": "处置思路", "attribute_type": "object", "value_domain": "故障处置思路与措施", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('故障处置思路与措施', 'FAULT_MEASURE', '故障处置措施实体', '[{"attribute_name": "处置类型", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "作业项ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "注意事项", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "思路与措施描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "运行影响", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "排查建议", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "整治措施", "attribute_type": "string", "value_domain": null, "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('技术平台', 'TECH_PLATFORM', '技术平台实体', '[{"attribute_name": "FUNCODE", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "包含", "attribute_type": "object", "value_domain": "车型", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('设备工装操作', 'EQUIPMENT_OPERATION', '设备工装操作实体', '[{"attribute_name": "操作描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "相关附件", "attribute_type": "object", "value_domain": "相关附件", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('检修修程', 'MAINTENANCE_LEVEL', '检修修程实体', '[{"attribute_name": "维修周期", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "作业时间", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "作业人员", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "供电条件", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "注意事项", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "检查方式", "attribute_type": "object", "value_domain": "检查方式", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('部件', 'COMPONENT', '部件实体（含 FUNCODE/维修类型/子部件）', '[{"attribute_name": "FUNCODE", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "维修类型", "attribute_type": "object", "value_domain": "检修修程", "edge_attributes": null}, {"attribute_name": "发生故障", "attribute_type": "object", "value_domain": "失效模式（故障现象）", "edge_attributes": null}, {"attribute_name": "根因部件", "attribute_type": "object", "value_domain": "故障原因", "edge_attributes": null}, {"attribute_name": "子部件", "attribute_type": "object", "value_domain": "部件", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('失效模式（故障现象）', 'FAILURE_MODE', '故障现象实体', '[{"attribute_name": "层级", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "现象描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "关联部件", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "伴随故障代码", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "自身ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "父ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "故障报出逻辑", "attribute_type": "object", "value_domain": "故障原理逻辑", "edge_attributes": null}, {"attribute_name": "故障原因", "attribute_type": "object", "value_domain": "故障原因", "edge_attributes": null}, {"attribute_name": "相关案例", "attribute_type": "object", "value_domain": "相关案例", "edge_attributes": null}, {"attribute_name": "所属分类", "attribute_type": "object", "value_domain": "故障分类", "edge_attributes": null}, {"attribute_name": "伴随故障现象", "attribute_type": "object", "value_domain": "失效模式（故障现象）", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('操作', 'OPERATION', '操作实体（含操作类型/工具/注意事项）', '[{"attribute_name": "操作类型", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "自身ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "父ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "工具", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "层级", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "作业项ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "注意事项", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "运行影响", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "节点描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "状态确认", "attribute_type": "object", "value_domain": "状态", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('故障分类', 'FAULT_CATEGORY', '故障分类实体', '[{"attribute_name": "分类描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('功能恢复确认措施', 'FUNCTION_RECOVERY_MEASURE', '功能恢复确认措施实体', '[]', 1, NOW(), NOW(), 0),
+('实时参数', 'REALTIME_PARAM', '实时参数实体', '[]', 1, NOW(), NOW(), 0),
+('检查方式', 'CHECK_METHOD', '检查方式实体', '[{"attribute_name": "检查步骤", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "检查项点", "attribute_type": "object", "value_domain": "检查项点", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('故障原理逻辑', 'FAULT_LOGIC', '故障原理与逻辑实体', '[{"attribute_name": "结构原理内容", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "逻辑名称", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "传导链", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "逻辑描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "结构原理名称", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "涉及部件", "attribute_type": "object", "value_domain": "部件", "edge_attributes": null}, {"attribute_name": "故障排查思路", "attribute_type": "object", "value_domain": "故障原因", "edge_attributes": null}, {"attribute_name": "结构原理图片", "attribute_type": "multimodal", "value_domain": null, "edge_attributes": "文件名称、访问路径、文件格式"}, {"attribute_name": "逻辑原理图片", "attribute_type": "multimodal", "value_domain": null, "edge_attributes": "文件名称、访问路径、文件格式"}]', 1, NOW(), NOW(), 0),
+('相关案例', 'RELATED_CASE', '相关案例实体', '[{"attribute_name": "原因分析", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "小结", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "线上应急处理情况", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "列号", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "故障调查处理情况", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "关联部件", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "结构原理", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "关联系统", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "处理措施", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "案例时间", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "问题描述", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "检查情况", "attribute_type": "string", "value_domain": null, "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('故障信息', 'FAULT_INFO', '故障信息实体', '[]', 1, NOW(), NOW(), 0),
+('检查项点', 'CHECK_ITEM', '检查项点实体', '[{"attribute_name": "检查步骤", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "质量要求", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "检查图片", "attribute_type": "multimodal", "value_domain": null, "edge_attributes": "文件名称、访问路径、文件格式"}]', 1, NOW(), NOW(), 0),
+('拆装履历', 'DISASSEMBLY_HISTORY', '拆装履历实体', '[]', 1, NOW(), NOW(), 0),
+('图号', 'DRAWING_NO', '图号实体', '[{"attribute_name": "包含", "attribute_type": "object", "value_domain": "列号、系统", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('车型', 'TRAIN_MODEL', '车型实体', '[{"attribute_name": "包含", "attribute_type": "object", "value_domain": "图号", "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('相关附件', 'RELATED_ATTACHMENT', '相关附件实体', '[{"attribute_name": "文件ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}]', 1, NOW(), NOW(), 0),
+('加改通知', 'MODIFICATION_NOTICE', '加改通知实体', '[]', 1, NOW(), NOW(), 0),
+('故障代码', 'FAULT_CODE', '故障代码实体', '[{"attribute_name": "父ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "层级", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "故障代码名称", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "自身ID", "attribute_type": "string", "value_domain": null, "edge_attributes": null}, {"attribute_name": "功能恢复措施", "attribute_type": "object", "value_domain": "功能恢复确认措施", "edge_attributes": null}, {"attribute_name": "确认子回路", "attribute_type": "object", "value_domain": "子回路失效", "edge_attributes": null}, {"attribute_name": "关联故障", "attribute_type": "object", "value_domain": "失效模式（故障现象）", "edge_attributes": null}]', 1, NOW(), NOW(), 0);
 
--- ============ 默认 Schema：关系类型 ============
-INSERT INTO graph_relation_type (relation_name, relation_code, from_type, to_type, description, status) VALUES
-('故障原因', 'HAS_CAUSE', '失效模式（故障现象）', '故障原因', '失效模式导致故障原因', 1),
-('故障报出逻辑', 'REPORT_LOGIC', '失效模式（故障现象）', '故障原理逻辑', '失效模式的报出逻辑', 1),
-('故障排查思路', 'TROUBLESHOOT', '故障原理逻辑', '故障原因', '故障排查思路', 1),
-('定位原因', 'LOCATE_CAUSE', '故障处置思路与措施', '故障原因', '定位故障原因', 1),
-('处置思路', 'HANDLE_MEASURE', '故障原因', '故障处置思路与措施', '故障处置思路', 1),
-('伴随故障现象', 'CO_OCCUR', '失效模式（故障现象）', '失效模式（故障现象）', '伴随故障现象', 1),
-('所属分类', 'BELONG_CATEGORY', '失效模式（故障现象）', '故障分类', '所属故障分类', 1),
-('关联故障', 'RELATED_FAULT', '故障代码', '失效模式（故障现象）', '故障代码关联故障', 1),
-('相关案例', 'RELATED_CASE', '', '相关案例', '相关案例关联', 1),
-('检查方式', 'CHECK_METHOD', '检修修程', '检查方式', '检修修程的检查方式', 1),
-('检查项点', 'CHECK_ITEM', '检查方式', '检查项点', '检查方式的项点', 1),
-('部门', 'RESPONSIBLE_DEPT', '', '责任部门', '责任部门关联', 1),
-('业务板块', 'BUSINESS_BOARD', '', '业务板块', '业务板块关联', 1),
-('相关附件', 'RELATED_ATTACHMENT', '', '相关附件', '相关附件关联', 1),
-('结构原理图片', 'STRUCTURE_IMAGE', '故障原理逻辑', '图片', '结构原理图片', 1),
-('逻辑原理图片', 'LOGIC_IMAGE', '故障原理逻辑', '图片', '逻辑原理图片', 1),
-('检查图片', 'CHECK_IMAGE', '检查项点', '图片', '检查图片', 1);
+-- ============ 图谱 Schema：关系类型（依据接口数据对齐，34 条） ============
+DELETE FROM graph_relation_type;
+INSERT INTO graph_relation_type (relation_name, relation_code, from_type, to_type, description, status, create_at, update_at, is_deleted) VALUES
+('故障报出逻辑', 'REL_失效模式（故障现象）_故障原理逻辑', '失效模式（故障现象）', '故障原理逻辑', '失效模式（故障现象） 的 故障报出逻辑 关联 故障原理逻辑', 1, NOW(), NOW(), 0),
+('故障原因', 'REL_失效模式（故障现象）_故障原因', '失效模式（故障现象）', '故障原因', '失效模式（故障现象） 的 故障原因 关联 故障原因', 1, NOW(), NOW(), 0),
+('相关案例', 'REL_失效模式（故障现象）_相关案例', '失效模式（故障现象）', '相关案例', '失效模式（故障现象） 的 相关案例 关联 相关案例', 1, NOW(), NOW(), 0),
+('所属分类', 'REL_失效模式（故障现象）_故障分类', '失效模式（故障现象）', '故障分类', '失效模式（故障现象） 的 所属分类 关联 故障分类', 1, NOW(), NOW(), 0),
+('伴随故障现象', 'REL_失效模式（故障现象）_失效模式（故障现象）', '失效模式（故障现象）', '失效模式（故障现象）', '失效模式（故障现象） 的 伴随故障现象 关联 失效模式（故障现象）', 1, NOW(), NOW(), 0),
+('加改信息', 'REL_故障原因_加改通知', '故障原因', '加改通知', '故障原因 的 加改信息 关联 加改通知', 1, NOW(), NOW(), 0),
+('处置思路', 'REL_故障原因_故障处置思路与措施', '故障原因', '故障处置思路与措施', '故障原因 的 处置思路 关联 故障处置思路与措施', 1, NOW(), NOW(), 0),
+('涉及部件', 'REL_故障原理逻辑_部件', '故障原理逻辑', '部件', '故障原理逻辑 的 涉及部件 关联 部件', 1, NOW(), NOW(), 0),
+('故障排查思路', 'REL_故障原理逻辑_故障原因', '故障原理逻辑', '故障原因', '故障原理逻辑 的 故障排查思路 关联 故障原因', 1, NOW(), NOW(), 0),
+('功能恢复措施', 'REL_故障代码_功能恢复确认措施', '故障代码', '功能恢复确认措施', '故障代码 的 功能恢复措施 关联 功能恢复确认措施', 1, NOW(), NOW(), 0),
+('确认子回路', 'REL_故障代码_子回路失效', '故障代码', '子回路失效', '故障代码 的 确认子回路 关联 子回路失效', 1, NOW(), NOW(), 0),
+('关联故障', 'REL_故障代码_失效模式（故障现象）', '故障代码', '失效模式（故障现象）', '故障代码 的 关联故障 关联 失效模式（故障现象）', 1, NOW(), NOW(), 0),
+('检查项点', 'REL_检查方式_检查项点', '检查方式', '检查项点', '检查方式 的 检查项点 关联 检查项点', 1, NOW(), NOW(), 0),
+('检查方式', 'REL_检修修程_检查方式', '检修修程', '检查方式', '检修修程 的 检查方式 关联 检查方式', 1, NOW(), NOW(), 0),
+('维修类型', 'REL_部件_检修修程', '部件', '检修修程', '部件 的 维修类型 关联 检修修程', 1, NOW(), NOW(), 0),
+('发生故障', 'REL_部件_失效模式（故障现象）', '部件', '失效模式（故障现象）', '部件 的 发生故障 关联 失效模式（故障现象）', 1, NOW(), NOW(), 0),
+('根因部件', 'REL_部件_故障原因', '部件', '故障原因', '部件 的 根因部件 关联 故障原因', 1, NOW(), NOW(), 0),
+('子部件', 'REL_部件_部件', '部件', '部件', '部件 的 子部件 关联 部件', 1, NOW(), NOW(), 0),
+('相关附件', 'REL_信息化系统操作_相关附件', '信息化系统操作', '相关附件', '信息化系统操作 的 相关附件 关联 相关附件', 1, NOW(), NOW(), 0),
+('相关附件', 'REL_设备工装操作_相关附件', '设备工装操作', '相关附件', '设备工装操作 的 相关附件 关联 相关附件', 1, NOW(), NOW(), 0),
+('包含', 'REL_技术平台_车型', '技术平台', '车型', '技术平台 的 包含 关联 车型', 1, NOW(), NOW(), 0),
+('包含', 'REL_车型_图号', '车型', '图号', '车型 的 包含 关联 图号', 1, NOW(), NOW(), 0),
+('发生故障', 'REL_系统_失效模式（故障现象）', '系统', '失效模式（故障现象）', '系统 的 发生故障 关联 失效模式（故障现象）', 1, NOW(), NOW(), 0),
+('子系统', 'REL_系统_系统', '系统', '系统', '系统 的 子系统 关联 系统', 1, NOW(), NOW(), 0),
+('包含', 'REL_系统_部件', '系统', '部件', '系统 的 包含 关联 部件', 1, NOW(), NOW(), 0),
+('关联信息', 'REL_列号_拆装履历', '列号', '拆装履历', '列号 的 关联信息 关联 拆装履历', 1, NOW(), NOW(), 0),
+('失效状态', 'REL_子回路失效_状态', '子回路失效', '状态', '子回路失效 的 失效状态 关联 状态', 1, NOW(), NOW(), 0),
+('相关参数', 'REL_状态_实时参数', '状态', '实时参数', '状态 的 相关参数 关联 实时参数', 1, NOW(), NOW(), 0),
+('操作步骤', 'REL_状态_操作', '状态', '操作', '状态 的 操作步骤 关联 操作', 1, NOW(), NOW(), 0),
+('再次确认', 'REL_状态_状态', '状态', '状态', '状态 的 再次确认 关联 状态', 1, NOW(), NOW(), 0),
+('处置措施', 'REL_状态_故障处置思路与措施', '状态', '故障处置思路与措施', '状态 的 处置措施 关联 故障处置思路与措施', 1, NOW(), NOW(), 0),
+('状态确认', 'REL_操作_状态', '操作', '状态', '操作 的 状态确认 关联 状态', 1, NOW(), NOW(), 0),
+('包含', 'REL_系列平台_技术平台', '系列平台', '技术平台', '系列平台 的 包含 关联 技术平台', 1, NOW(), NOW(), 0),
+('包含', 'REL_图号_列号', '图号', '列号', '图号 的 包含 关联 列号', 1, NOW(), NOW(), 0);
