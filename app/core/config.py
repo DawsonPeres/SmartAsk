@@ -19,11 +19,11 @@ class Settings(BaseSettings):
     # ===================== 服务 =====================
     app_title: str = Field(default="SmartAsk 智能问答与知识图谱平台")
     app_host: str = Field(default="0.0.0.0")
-    app_port: int = Field(default=8000)
+    app_port: int = Field(default=10086)
     log_level: str = Field(default="INFO")
 
     # ===================== MySQL =====================
-    mysql_url: str = Field(default="mysql+pymysql://root:123456@127.0.0.1:3306/smartask?charset=utf8mb4")
+    mysql_url: str = Field(default="mysql+pymysql://root:123456@127.0.0.1:3306/kg_rag?charset=utf8mb4")
 
     # ===================== Redis =====================
     redis_url: str = Field(default="redis://127.0.0.1:6379/0")

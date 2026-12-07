@@ -279,7 +279,7 @@ class FileService:
     def download(self, file_id: str) -> bytes:
         """从 MinIO 拉取文件原始字节（下载到临时文件后读取）。"""
         record = self.get(file_id)
-        object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or "")[1].lower()}"
+        object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or '')[1].lower()}"
         tmp_path = ""
         try:
             with tempfile.NamedTemporaryFile(delete=False) as tmp:

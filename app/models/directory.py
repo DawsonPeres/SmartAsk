@@ -5,11 +5,11 @@ from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.connectors.mysql import Base
-from app.models.base import BaseEntity
+from app.models.base import AuditEntity
 
 
-class Directory(Base, BaseEntity):
-    """文件目录。directory_id 为字符串主键。"""
+class Directory(Base, AuditEntity):
+    """文件目录。directory_id 为字符串主键（无 id 自增列，数据库表定义如此）。"""
 
     __tablename__ = "directory"
 

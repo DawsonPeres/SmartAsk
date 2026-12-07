@@ -42,7 +42,7 @@ class ParseService:
 
         # 2) 取文件记录并下载
         record = self._get_file(file_id)
-        object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or "")[1].lower()}"
+        object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or '')[1].lower()}"
         tmp_path = ""
         try:
             with tempfile.NamedTemporaryFile(delete=False) as tmp:

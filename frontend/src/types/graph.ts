@@ -1,0 +1,112 @@
+/** 知识图谱类型：与 app/schemas/graph.py 对齐 */
+
+export interface EntitySearchReq {
+  entities: string[]
+  depth: number
+  top_k: number
+}
+
+export interface TripleItem {
+  from: string
+  relation: string
+  to: string
+  from_id?: string
+  to_id?: string
+  source?: string
+}
+
+export interface EntitySearchResp {
+  triples: TripleItem[]
+  total: number
+  entities: string[]
+}
+
+export interface VectorSearchReq {
+  question: string
+  entity_list: string[]
+  top_k: number
+}
+
+export interface ChunkItem {
+  chunk_id: string
+  content: string
+  score: number
+  doc_id?: string | null
+  page?: number | null
+}
+
+export interface VectorSearchResp {
+  chunks: ChunkItem[]
+  total: number
+}
+
+export interface RerankReq {
+  query: string
+  documents: string[]
+  top_k: number
+}
+
+export interface RerankResultItem {
+  index: number
+  text: string
+  score: number
+}
+
+export interface RerankResp {
+  results: RerankResultItem[]
+  total: number
+}
+
+export interface KnowledgeBaseItem {
+  id: number
+  name: string
+  description?: string | null
+  status?: number
+}
+
+import type { EntityAttributeItem } from '@/types/extraction'
+
+export interface GraphEntityNode {
+  entity_id: string
+  entity_name: string
+  tag?: string | null
+  type?: string | null
+  synonyms?: string[]
+  desc?: string | null
+  fragment?: string | null
+  attributes?: EntityAttributeItem[]
+}
+
+export interface GraphRelationEdge {
+  relation_id: string
+  from: string
+  from_name?: string | null
+  relation: string
+  to: string
+  to_name?: string | null
+}
+
+export interface GraphResp {
+  entities: GraphEntityNode[]
+  relations: GraphRelationEdge[]
+}
+
+export interface EntityGraphData {
+  entities: GraphEntityNode[]
+  relations: GraphRelationEdge[]
+}
+
+/** 用于前端可视化渲染的节点结构 */
+export interface GraphViewNode {
+  id: string
+  label: string
+  tag?: string | null
+  entity: GraphEntityNode
+}
+
+export interface GraphViewEdge {
+  id: string
+  source: string
+  target: string
+  label: string
+}
