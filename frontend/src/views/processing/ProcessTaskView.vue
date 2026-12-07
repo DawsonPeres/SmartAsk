@@ -109,7 +109,7 @@
             </el-radio-group>
           </el-form-item>
           <el-form-item label="Schema链路">
-            <el-select v-model="startForm.link_code" clearable placeholder="可选，关联链路概念" style="width: 100%">
+            <el-select v-model="startForm.link_codes" multiple clearable placeholder="可选，关联链路概念（可多选）" style="width: 100%">
               <el-option v-for="l in links" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
             </el-select>
           </el-form-item>
@@ -119,9 +119,10 @@
         <template v-else>
           <el-form-item label="Schema链路" required>
             <el-select
-              v-model="startForm.link_code"
+              v-model="startForm.link_codes"
+              multiple
               filterable
-              placeholder="选择链路（必填）"
+              placeholder="选择链路（可多选，必填）"
               style="width: 100%"
               @change="onLinkForExtract"
             >
@@ -189,7 +190,7 @@ const startForm = reactive<{
   file_id: string
   split_rule: 'auto' | 'h1' | 'h2'
   split_template: string
-  link_code: string
+  link_codes: string[]
   extract_template: string
 }>({
   task_type: 'cut',
@@ -198,7 +199,7 @@ const startForm = reactive<{
   file_id: '',
   split_rule: 'auto',
   split_template: '',
-  link_code: '',
+  link_codes: [],
   extract_template: '',
 })
 
@@ -269,7 +270,7 @@ function openStartDialog() {
   startForm.file_id = ''
   startForm.split_rule = 'auto'
   startForm.split_template = ''
-  startForm.link_code = ''
+  startForm.link_codes = []
   startForm.extract_template = ''
   linkConcepts.value = []
   // 支持从文件详情页跳转预选
@@ -289,12 +290,16 @@ function onTaskTypeRadio() {
   if (!cutTemplates.value.length && !extractTemplates.value.length) loadTemplates()
 }
 
-async function onLinkForExtract(linkCode?: string) {
+async function onLinkForExtract(linkCodes?: string[]) {
   linkConcepts.value = []
-  if (!linkCode) return
+  if (!linkCodes || !linkCodes.length) return
   try {
-    const res = await getLinkDetail(linkCode)
-    linkConcepts.value = (res.concepts || []).map((c) => c.type_name)
+    const conceptSet = new Set<string>()
+    for (const code of linkCodes) {
+      const res = await getLinkDetail(code)
+      ;(res.concepts || []).forEach((c) => conceptSet.add(c.type_name))
+    }
+    linkConcepts.value = [...conceptSet]
   } catch { /* 已提示 */ }
 }
 
@@ -309,8 +314,8 @@ async function submitStart() {
       return
     }
     const needExtract = startForm.steps.includes('extract')
-    if (needExtract && !startForm.link_code) {
-      ElMessage.warning('流水线含抽取任务，请选择 schema 链路')
+    if (needExtract && !startForm.link_codes.length) {
+      ElMessage.warning('流水线含抽取任务，请选择至少一条 schema 链路')
       return
     }
     if (needExtract && !startForm.extract_template) {
@@ -323,8 +328,8 @@ async function submitStart() {
       return
     }
   } else {
-    if (!startForm.link_code) {
-      ElMessage.warning('请选择 schema 链路')
+    if (!startForm.link_codes.length) {
+      ElMessage.warning('请选择至少一条 schema 链路')
       return
     }
     if (!startForm.extract_template) {
@@ -340,7 +345,7 @@ async function submitStart() {
         steps: startForm.steps,
         split_rule: startForm.split_rule,
         split_template: startForm.split_template || null,
-        link_code: startForm.link_code || null,
+        link_codes: startForm.link_codes.length ? startForm.link_codes : null,
         extract_template: startForm.extract_template || null,
       })
       ElMessage.success('流水线已创建，按步骤依次执行')
@@ -354,13 +359,13 @@ async function submitStart() {
         file_id: startForm.file_id,
         split_rule: startForm.split_rule,
         split_template: startForm.split_template || null,
-        link_code: startForm.link_code || null,
+        link_codes: startForm.link_codes.length ? startForm.link_codes : null,
       })
       ElMessage.success('切分任务已发起')
     } else {
       await startExtractTask({
         file_id: startForm.file_id,
-        link_code: startForm.link_code,
+        link_codes: startForm.link_codes.length ? startForm.link_codes : null,
         extract_template: startForm.extract_template,
       })
       ElMessage.success('抽取任务已发起')

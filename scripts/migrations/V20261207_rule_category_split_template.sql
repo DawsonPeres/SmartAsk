@@ -12,3 +12,6 @@ ALTER TABLE extract_rule_template
 
 ALTER TABLE file_process_task
     ADD COLUMN split_template VARCHAR(64) DEFAULT NULL COMMENT '切分规则模板编码（rule_category=cut）' AFTER split_rule;
+
+ALTER TABLE file_process_task
+    ADD COLUMN link_codes JSON DEFAULT NULL COMMENT '链路编码列表（可多选）' AFTER link_name;

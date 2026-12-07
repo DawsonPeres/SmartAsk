@@ -12,14 +12,16 @@ class ProcessTaskStartCutReq(BaseModel):
     file_id: str = Field(description="文件ID（必填）")
     split_rule: str = Field(default="auto", description="切分规则 h1/h2/auto")
     split_template: str | None = Field(default=None, description="切分规则模板编码（rule_category=cut）")
-    link_code: str | None = Field(default=None, description="可选 schema 链路编码")
+    link_code: str | None = Field(default=None, description="可选 schema 链路编码（兼容单值）")
+    link_codes: list[str] | None = Field(default=None, description="schema 链路编码列表（可多选）")
 
 
 class ProcessTaskStartExtractReq(BaseModel):
     """发起抽取任务请求。"""
 
     file_id: str = Field(description="文件ID（必填）")
-    link_code: str = Field(description="schema 链路编码（必填）")
+    link_code: str | None = Field(default=None, description="schema 链路编码（兼容单值）")
+    link_codes: list[str] | None = Field(default=None, description="schema 链路编码列表（可多选，必填其一）")
     extract_template: str = Field(description="抽取规则模板编码（必填）")
 
 
@@ -30,7 +32,8 @@ class ProcessPlanCreateReq(BaseModel):
     steps: list[str] = Field(description="任务类型序列，如 ['cut','extract']")
     split_rule: str = Field(default="auto", description="切分规则 h1/h2/auto")
     split_template: str | None = Field(default=None, description="切分规则模板编码（可选）")
-    link_code: str | None = Field(default=None, description="链路编码（计划含抽取时必填）")
+    link_code: str | None = Field(default=None, description="链路编码（兼容单值）")
+    link_codes: list[str] | None = Field(default=None, description="链路编码列表（可多选，计划含抽取时必填其一）")
     extract_template: str | None = Field(default=None, description="抽取模板编码（计划含抽取时必填）")
 
 
@@ -41,8 +44,9 @@ class ProcessTaskResp(BaseModel):
     task_type: str = Field(description="线类型 cut-切分 extract-抽取")
     file_id: str = Field(description="文件ID")
     file_name: str | None = Field(default=None, description="文件名")
-    link_code: str | None = Field(default=None, description="链路编码")
+    link_code: str | None = Field(default=None, description="链路编码（主链路）")
     link_name: str | None = Field(default=None, description="链路名称")
+    link_codes: list[str] = Field(default_factory=list, description="链路编码列表（可多选）")
     concepts: list[str] = Field(default_factory=list, description="链路概念编码列表")
     split_rule: str | None = Field(default=None, description="切分规则")
     split_template: str | None = Field(default=None, description="切分模板编码")

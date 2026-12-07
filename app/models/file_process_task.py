@@ -67,7 +67,12 @@ class FileProcessTask(Base, AuditEntity):
     link_name: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
-        comment="链路名称快照",
+        comment="链路名称快照（主链路）",
+    )
+    link_codes: Mapped[list | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment="链路编码列表（可多选）",
     )
     concepts: Mapped[list | None] = mapped_column(
         JSON,

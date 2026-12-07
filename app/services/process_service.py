@@ -52,6 +52,7 @@ class ProcessService:
         file_id: str,
         split_rule: str = "auto",
         link_code: str | None = None,
+        link_codes: list[str] | None = None,
         split_template: str | None = None,
         plan_id: str | None = None,
         seq: int = 1,
@@ -72,6 +73,14 @@ class ProcessService:
             raise InvalidParamsError(f"切分规则只能为 {_VALID_SPLIT_RULES}")
         link_code = str(link_code or "").strip() or None
         split_template = str(split_template or "").strip() or None
+        # 归一化链路列表（切分线链路为可选辅助）
+        codes: list[str] = []
+        if link_codes:
+            codes = [str(c).strip() for c in link_codes if str(c).strip()]
+        if link_code:
+            if link_code not in codes:
+                codes.append(link_code)
+        link_code = codes[0] if codes else None
 
         self._file_service.get(file_id)
         with SessionLocal() as db:
@@ -88,6 +97,7 @@ class ProcessService:
                 seq=seq,
                 next_task_id=next_task_id,
                 link_code=link_code,
+                link_codes=codes or None,
                 split_rule=split_rule,
                 split_template=split_template,
                 status="processing",
@@ -104,34 +114,49 @@ class ProcessService:
     def start_extract(
         self,
         file_id: str,
-        link_code: str,
         extract_template: str,
+        link_code: str | None = None,
+        link_codes: list[str] | None = None,
         plan_id: str | None = None,
         seq: int = 1,
         next_task_id: str | None = None,
     ) -> dict[str, Any]:
         """发起抽取任务。
 
-        校验文件存在、链路存在且启用、链路概念存在、抽取模板存在且启用；
+        校验文件存在、链路（可多选）存在且启用、链路概念存在、抽取模板存在且启用；
         同文件已有进行中的抽取任务时幂等返回。
         流程：创建任务(processing) -> 解析+切分 -> 抽取落库 -> 待抽取审核。
         返回任务 dict。
         """
         file_id = str(file_id or "").strip()
-        link_code = str(link_code or "").strip()
         extract_template = str(extract_template or "").strip()
         if not file_id:
             raise InvalidParamsError("file_id 不能为空")
-        if not link_code:
-            raise InvalidParamsError("抽取任务必须选择 schema 链路")
         if not extract_template:
             raise InvalidParamsError("抽取任务必须选择抽取规则模板")
+        # 归一化链路列表：link_codes 优先，回退单值 link_code
+        codes: list[str] = []
+        if link_codes:
+            codes = [str(c).strip() for c in link_codes if str(c).strip()]
+        if link_code and link_code.strip():
+            code = link_code.strip()
+            if code not in codes:
+                codes.append(code)
+        if not codes:
+            raise InvalidParamsError("抽取任务必须选择至少一条 schema 链路")
 
         self._file_service.get(file_id)
         with SessionLocal() as db:
-            # 校验链路 + 概念
-            link = self._get_link(db, link_code)
-            concepts = self._resolve_link_concepts(db, link)
+            # 校验每条链路 + 合并概念
+            links: list[GraphSchemaLink] = []
+            concept_set: set[str] = set()
+            for code in codes:
+                link = self._get_link(db, code)
+                links.append(link)
+                for c in self._resolve_link_concepts(db, link):
+                    concept_set.add(c)
+            concepts = sorted(concept_set)
+            link_names = "、".join(l.link_name for l in links)
             # 校验抽取模板
             template = db.scalar(
                 select(ExtractRuleTemplate).where(
@@ -155,8 +180,9 @@ class ProcessService:
                 plan_id=plan_id,
                 seq=seq,
                 next_task_id=next_task_id,
-                link_code=link_code,
-                link_name=link.link_name,
+                link_code=codes[0],
+                link_name=link_names,
+                link_codes=codes,
                 concepts=concepts,
                 extract_template=extract_template,
                 status="processing",
@@ -178,12 +204,14 @@ class ProcessService:
         steps: list[str],
         split_rule: str = "auto",
         link_code: str | None = None,
+        link_codes: list[str] | None = None,
         extract_template: str | None = None,
         split_template: str | None = None,
     ) -> dict[str, Any]:
         """创建文件级流水线计划：按 steps 顺序依次执行任务。
 
         steps: 任务类型序列，如 ["cut", "extract"]（先切分后抽取）。
+        link_codes: 链路编码列表（可多选，抽取步骤用）。
         split_template: 切分规则模板编码（cut 步骤用，可选）。
         同一 plan_id 下各任务按 seq 串联：当前任务完成后自动创建并执行下一任务。
         返回 {plan_id, tasks: [任务 dict]}。
@@ -199,8 +227,16 @@ class ProcessService:
         # 去重保留顺序
         seen: set[str] = set()
         steps = [s for s in steps if not (s in seen or seen.add(s))]
-        if "extract" in steps and not (link_code and extract_template):
-            raise InvalidParamsError("计划含抽取任务时必须提供 link_code 与 extract_template")
+        # 归一化链路列表
+        codes: list[str] = []
+        if link_codes:
+            codes = [str(c).strip() for c in link_codes if str(c).strip()]
+        if link_code and link_code.strip():
+            code = link_code.strip()
+            if code not in codes:
+                codes.append(code)
+        if "extract" in steps and not (codes and extract_template):
+            raise InvalidParamsError("计划含抽取任务时必须提供 link_codes 与 extract_template")
         if "cut" in steps and not split_rule:
             split_rule = "auto"
         split_template = str(split_template or "").strip() or None
@@ -211,6 +247,12 @@ class ProcessService:
         with SessionLocal() as db:
             if split_template:
                 self._validate_cut_template(db, split_template)
+            # 校验所有链路并解析概念（抽取步骤用）
+            link_meta: dict[str, tuple[str, list[str]]] = {}
+            if "extract" in steps:
+                for code in codes:
+                    link = self._get_link(db, code)
+                    link_meta[code] = (link.link_name, self._resolve_link_concepts(db, link))
             # 先创建全部任务（pending），串联 next_task_id
             for idx, step in enumerate(steps, start=1):
                 task_id = generate_id("task_")
@@ -228,12 +270,16 @@ class ProcessService:
                 if step == "cut":
                     task.split_rule = split_rule
                     task.split_template = split_template
-                    task.link_code = link_code
+                    task.link_code = codes[0] if codes else None
+                    task.link_codes = codes or None
                 elif step == "extract":
-                    link = self._get_link(db, link_code or "")
-                    task.link_code = link_code
-                    task.link_name = link.link_name
-                    task.concepts = self._resolve_link_concepts(db, link)
+                    task.link_code = codes[0] if codes else None
+                    task.link_codes = codes or None
+                    task.link_name = "、".join(v[0] for v in link_meta.values())
+                    concept_set: set[str] = set()
+                    for _, cpts in link_meta.values():
+                        concept_set.update(cpts)
+                    task.concepts = sorted(concept_set)
                     task.extract_template = extract_template
                 db.add(task)
             db.commit()
@@ -553,6 +599,7 @@ class ProcessService:
             "next_task_id": task.next_task_id,
             "link_code": task.link_code,
             "link_name": task.link_name,
+            "link_codes": task.link_codes or [],
             "concepts": task.concepts or [],
             "split_rule": task.split_rule,
             "split_template": task.split_template,

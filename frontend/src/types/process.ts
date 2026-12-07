@@ -11,6 +11,7 @@ export interface ProcessTaskResp {
   file_status?: string | null
   link_code?: string | null
   link_name?: string | null
+  link_codes?: string[]
   concepts?: string[]
   split_rule?: string | null
   split_template?: string | null
@@ -31,6 +32,7 @@ export interface ProcessPlanCreateReq {
   split_rule?: 'h1' | 'h2' | 'auto'
   split_template?: string | null
   link_code?: string | null
+  link_codes?: string[] | null
   extract_template?: string | null
 }
 
@@ -48,10 +50,12 @@ export interface ProcessTaskStartCutReq {
   split_rule?: 'h1' | 'h2' | 'auto'
   split_template?: string | null
   link_code?: string | null
+  link_codes?: string[] | null
 }
 
 export interface ProcessTaskStartExtractReq {
   file_id: string
-  link_code: string
+  link_code?: string | null
+  link_codes?: string[] | null
   extract_template: string
 }
