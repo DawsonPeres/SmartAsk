@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.routes import auth, chat_ws, conversation, csv_export, cut, directory, document, extraction, file, graph, intent, rule, schema_manage
+from app.api.routes import auth, chat_ws, conversation, csv_export, cut, directory, document, extraction, file, graph, intent, process, rule, schema_manage
 
 api_router: APIRouter = APIRouter()
 
@@ -24,6 +24,7 @@ api_router.include_router(csv_export.router)
 api_router.include_router(conversation.router)
 api_router.include_router(intent.router)
 api_router.include_router(rule.router)
+api_router.include_router(process.router)
 api_router.include_router(chat_ws.router)
 
 __all__ = ["api_router"]

@@ -1,0 +1,124 @@
+"""文件处理任务路由：/knowledge/process 系列（切分/抽取双线中间模块）。
+
+服务契约：ProcessService（process_service.ProcessService，无参构造，返回 dict）：
+    start_cut(file_id, split_rule="auto", link_code=None) -> 任务 dict
+    start_extract(file_id, link_code, extract_template) -> 任务 dict
+    stop(task_id) -> 任务 dict
+    list(task_type=None, status=None, page=1, page_size=20) -> {items,total,page,page_size}
+    get(task_id) -> 任务 dict
+    progress(task_id) -> {task_id, task_type, file_id, status, stage, progress}
+"""
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+
+from app.core.response import ApiResponse, PageData
+from app.schemas.common import PageReq
+from app.schemas.process import (
+    ProcessPlanCreateReq,
+    ProcessTaskProgressResp,
+    ProcessTaskResp,
+    ProcessTaskStartCutReq,
+    ProcessTaskStartExtractReq,
+)
+from app.services.process_service import ProcessService
+
+router = APIRouter(prefix="/knowledge/process", tags=["文件处理任务"])
+
+
+def _service() -> ProcessService:
+    """处理任务服务实例（无参构造）。"""
+    return ProcessService()
+
+
+@router.post("/tasks/cut", response_model=ApiResponse[ProcessTaskResp])
+def start_cut_task(
+    req: ProcessTaskStartCutReq,
+) -> ApiResponse[ProcessTaskResp]:
+    """发起切分任务（选切分规则 h1/h2/auto）。"""
+    return ApiResponse.ok(
+        _service().start_cut(
+            file_id=req.file_id,
+            split_rule=req.split_rule,
+            link_code=req.link_code,
+        )
+    )
+
+
+@router.post("/tasks/extract", response_model=ApiResponse[ProcessTaskResp])
+def start_extract_task(
+    req: ProcessTaskStartExtractReq,
+) -> ApiResponse[ProcessTaskResp]:
+    """发起抽取任务（选链路 + 抽取规则模板）。"""
+    return ApiResponse.ok(
+        _service().start_extract(
+            file_id=req.file_id,
+            link_code=req.link_code,
+            extract_template=req.extract_template,
+        )
+    )
+
+
+@router.post("/plans", response_model=ApiResponse[dict])
+def create_plan(
+    req: ProcessPlanCreateReq,
+) -> ApiResponse[dict]:
+    """创建文件级流水线计划（如 切分→抽取），当前任务完成自动执行下一任务。"""
+    return ApiResponse.ok(
+        _service().start_plan(
+            file_id=req.file_id,
+            steps=req.steps,
+            split_rule=req.split_rule,
+            link_code=req.link_code,
+            extract_template=req.extract_template,
+        )
+    )
+
+
+@router.post("/tasks/{task_id}/stop", response_model=ApiResponse[ProcessTaskResp])
+def stop_task(
+    task_id: str,
+) -> ApiResponse[ProcessTaskResp]:
+    """停止任务（中止后续阶段流转）。"""
+    return ApiResponse.ok(_service().stop(task_id))
+
+
+@router.get("/tasks", response_model=ApiResponse[PageData[ProcessTaskResp]])
+def list_tasks(
+    page_req: Annotated[PageReq, Depends()],
+    task_type: str | None = None,
+    status: str | None = None,
+) -> ApiResponse[PageData[ProcessTaskResp]]:
+    """任务列表（分页，可按线类型/状态过滤）。"""
+    result = _service().list(
+        task_type=task_type,
+        status=status,
+        page=page_req.page,
+        page_size=page_req.page_size,
+    )
+    return ApiResponse.ok(
+        PageData(
+            items=result.get("items", []),
+            total=result.get("total", 0),
+            page=page_req.page,
+            page_size=page_req.page_size,
+        )
+    )
+
+
+@router.get("/tasks/{task_id}", response_model=ApiResponse[ProcessTaskResp])
+def get_task(
+    task_id: str,
+) -> ApiResponse[ProcessTaskResp]:
+    """任务详情（含文件信息、链路概念）。"""
+    return ApiResponse.ok(_service().get(task_id))
+
+
+@router.get("/tasks/{task_id}/progress", response_model=ApiResponse[ProcessTaskProgressResp])
+def get_task_progress(
+    task_id: str,
+) -> ApiResponse[ProcessTaskProgressResp]:
+    """任务实时进度。"""
+    return ApiResponse.ok(_service().progress(task_id))

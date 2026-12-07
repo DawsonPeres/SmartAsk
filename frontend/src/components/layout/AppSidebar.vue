@@ -20,6 +20,18 @@
       <el-icon><Folder /></el-icon>
       <template #title>文件库</template>
     </el-menu-item>
+    <el-menu-item index="/schema">
+      <el-icon><Setting /></el-icon>
+      <template #title>Schema 配置</template>
+    </el-menu-item>
+    <el-menu-item index="/rules">
+      <el-icon><Document /></el-icon>
+      <template #title>规则配置</template>
+    </el-menu-item>
+    <el-menu-item index="/process">
+      <el-icon><Timer /></el-icon>
+      <template #title>处理任务</template>
+    </el-menu-item>
     <el-menu-item index="/cut">
       <el-icon><Scissor /></el-icon>
       <template #title>切分审核</template>
@@ -31,14 +43,6 @@
     <el-menu-item index="/graph">
       <el-icon><Share /></el-icon>
       <template #title>知识图谱</template>
-    </el-menu-item>
-    <el-menu-item index="/schema">
-      <el-icon><Setting /></el-icon>
-      <template #title>Schema 管理</template>
-    </el-menu-item>
-    <el-menu-item index="/rules">
-      <el-icon><Document /></el-icon>
-      <template #title>规则配置</template>
     </el-menu-item>
     <el-menu-item index="/export">
       <el-icon><Download /></el-icon>
@@ -56,7 +60,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import {
-  DataBoard, Folder, Scissor, MagicStick, Share, Setting, Document, Download, ChatDotRound,
+  DataBoard, Folder, Scissor, MagicStick, Share, Setting, Document, Download, ChatDotRound, Timer,
 } from '@element-plus/icons-vue'
 
 const route = useRoute()

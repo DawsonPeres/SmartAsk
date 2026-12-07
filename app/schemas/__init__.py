@@ -40,6 +40,13 @@ from app.schemas.file import (
     FileListResp,
     FileUploadResp,
 )
+from app.schemas.process import (
+    ProcessPlanCreateReq,
+    ProcessTaskProgressResp,
+    ProcessTaskResp,
+    ProcessTaskStartCutReq,
+    ProcessTaskStartExtractReq,
+)
 from app.schemas.graph import (
     ChunkItem,
     EntityMatchingReq,
@@ -118,6 +125,11 @@ __all__ = [
     "LinkUpdateReq",
     "MessageResp",
     "PageReq",
+    "ProcessPlanCreateReq",
+    "ProcessTaskProgressResp",
+    "ProcessTaskResp",
+    "ProcessTaskStartCutReq",
+    "ProcessTaskStartExtractReq",
     "RelationItem",
     "RelationTypeCreateReq",
     "RelationTypeResp",

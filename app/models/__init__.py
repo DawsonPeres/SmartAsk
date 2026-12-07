@@ -17,6 +17,7 @@ from app.models.extraction import (
 )
 from app.models.extract_rule import ExtractRuleItem, ExtractRuleTemplate
 from app.models.file_info import FileInfo
+from app.models.file_process_task import FileProcessTask
 from app.models.file_slice import FileSlice
 from app.models.graph_schema import GraphEntityType, GraphRelationType, GraphSchemaLink, GraphSchemaMapping
 from app.models.intent import QaIntentCategory
@@ -32,6 +33,7 @@ __all__ = [
     'KnowledgeTag',
     'KnowledgeTagFile',
     'FileInfo',
+    'FileProcessTask',
     'Directory',
     'FileSlice',
     'FileExtractionEntity',

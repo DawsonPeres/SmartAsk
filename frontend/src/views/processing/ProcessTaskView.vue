@@ -1,0 +1,403 @@
+<template>
+  <div class="page-container">
+    <PageHeader title="处理任务">
+      <el-button type="primary" :icon="Plus" @click="openStartDialog">发起任务</el-button>
+      <el-button :icon="Refresh" @click="loadTasks">刷新</el-button>
+    </PageHeader>
+
+    <div class="page-card">
+      <!-- 双线 Tab -->
+      <el-tabs v-model="activeType" @tab-change="onTypeChange">
+        <el-tab-pane label="切分任务" name="cut">
+          <TaskTable
+            :rows="cutTasks"
+            :loading="loading"
+            :type="'cut'"
+            @stop="onStop"
+            @goto="gotoReview"
+          />
+        </el-tab-pane>
+        <el-tab-pane label="抽取任务" name="extract">
+          <TaskTable
+            :rows="extractTasks"
+            :loading="loading"
+            :type="'extract'"
+            @stop="onStop"
+            @goto="gotoReview"
+          />
+        </el-tab-pane>
+      </el-tabs>
+      <div class="pagination-wrap">
+        <el-pagination
+          :current-page="page"
+          :page-size="pageSize"
+          :total="total"
+          layout="total, prev, pager, next"
+          @current-change="onPageChange"
+        />
+      </div>
+    </div>
+
+    <!-- 发起任务弹窗 -->
+    <el-dialog v-model="startDialog.visible" :title="startDialog.title" width="560px" destroy-on-close>
+      <el-form :model="startForm" label-width="100px" @submit.prevent>
+        <el-form-item label="任务类型">
+          <el-radio-group v-model="startForm.task_type" @change="onTaskTypeRadio">
+            <el-radio value="cut">切分任务</el-radio>
+            <el-radio value="extract">抽取任务</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="执行模式">
+          <el-radio-group v-model="startForm.mode">
+            <el-radio value="single">单任务</el-radio>
+            <el-radio value="plan">流水线（依次执行）</el-radio>
+          </el-radio-group>
+          <div v-if="startForm.mode === 'plan'" class="plan-hint">
+            流水线模式：当前任务完成后自动创建并执行下一任务
+          </div>
+        </el-form-item>
+        <el-form-item label="文件" required>
+          <el-select
+            v-model="startForm.file_id"
+            filterable
+            placeholder="选择要处理的文件"
+            style="width: 100%"
+            :loading="fileLoading"
+          >
+            <el-option v-for="f in files" :key="f.file_id" :value="f.file_id" :label="f.file_name" />
+          </el-select>
+        </el-form-item>
+
+        <!-- 流水线步骤选择 -->
+        <el-form-item v-if="startForm.mode === 'plan'" label="执行步骤" required>
+          <el-select
+            v-model="startForm.steps"
+            multiple
+            placeholder="选择执行步骤（按选择顺序执行）"
+            style="width: 100%"
+          >
+            <el-option value="cut" label="① 切分任务" />
+            <el-option value="extract" label="② 抽取任务" />
+          </el-select>
+          <div v-if="startForm.steps.length" class="plan-hint">
+            执行顺序：
+            <el-tag v-for="s in startForm.steps" :key="s" size="small" class="plan-step-tag">
+              {{ s === 'cut' ? '切分' : '抽取' }}
+            </el-tag>
+          </div>
+        </el-form-item>
+
+        <!-- 切分线表单 -->
+        <template v-if="startForm.task_type === 'cut'">
+          <el-form-item label="切分规则" required>
+            <el-radio-group v-model="startForm.split_rule">
+              <el-radio value="auto">自动（优先一级标题）</el-radio>
+              <el-radio value="h1">按一级标题</el-radio>
+              <el-radio value="h2">按二级标题</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="Schema链路">
+            <el-select v-model="startForm.link_code" clearable placeholder="可选，关联链路概念" style="width: 100%">
+              <el-option v-for="l in links" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
+            </el-select>
+          </el-form-item>
+        </template>
+
+        <!-- 抽取线表单 -->
+        <template v-else>
+          <el-form-item label="Schema链路" required>
+            <el-select
+              v-model="startForm.link_code"
+              filterable
+              placeholder="选择链路（必填）"
+              style="width: 100%"
+              @change="onLinkForExtract"
+            >
+              <el-option v-for="l in links" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="linkConcepts.length" label="链路概念">
+            <div class="link-concepts">
+              <el-tag v-for="c in linkConcepts" :key="c" size="small" type="info">{{ c }}</el-tag>
+            </div>
+          </el-form-item>
+          <el-form-item label="抽取模板" required>
+            <el-select
+              v-model="startForm.extract_template"
+              filterable
+              placeholder="选择抽取规则模板（必填）"
+              style="width: 100%"
+            >
+              <el-option v-for="t in templates" :key="t.template_code" :value="t.template_code" :label="t.template_name" />
+            </el-select>
+          </el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="startDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="startDialog.saving" @click="submitStart">开始</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import { Plus, Refresh } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import PageHeader from '@/components/common/PageHeader.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import TaskTable from './ProcessTaskTable.vue'
+import { listFiles, getFile } from '@/api/file'
+import { listLinks, getLinkDetail } from '@/api/schema'
+import { listTemplates } from '@/api/rule'
+import { startCutTask, startExtractTask, stopTask, listProcessTasks, createProcessPlan } from '@/api/process'
+import type { ProcessTaskResp } from '@/types/process'
+import type { FileListResp } from '@/types/file'
+import type { LinkResp } from '@/types/schema'
+import type { RuleTemplateResp } from '@/types/rule'
+
+const route = useRoute()
+
+const activeType = ref<'cut' | 'extract'>('cut')
+const cutTasks = ref<ProcessTaskResp[]>([])
+const extractTasks = ref<ProcessTaskResp[]>([])
+const loading = ref(false)
+const page = ref(1)
+const pageSize = 10
+const total = ref(0)
+
+// 发起弹窗
+const startDialog = reactive({ visible: false, saving: false, title: '发起处理任务' })
+const startForm = reactive<{
+  task_type: 'cut' | 'extract'
+  mode: 'single' | 'plan'
+  steps: ('cut' | 'extract')[]
+  file_id: string
+  split_rule: 'auto' | 'h1' | 'h2'
+  link_code: string
+  extract_template: string
+}>({
+  task_type: 'cut',
+  mode: 'single',
+  steps: [],
+  file_id: '',
+  split_rule: 'auto',
+  link_code: '',
+  extract_template: '',
+})
+
+// 选项数据
+const files = ref<FileListResp[]>([])
+const fileLoading = ref(false)
+const links = ref<LinkResp[]>([])
+const templates = ref<RuleTemplateResp[]>([])
+const linkConcepts = ref<string[]>([])
+
+const rows = computed(() => (activeType.value === 'cut' ? cutTasks.value : extractTasks.value))
+
+async function loadFiles() {
+  fileLoading.value = true
+  try {
+    const res = await listFiles({ page: 1, page_size: 200 })
+    files.value = res.items || []
+  } catch { /* 已提示 */ } finally {
+    fileLoading.value = false
+  }
+}
+
+async function loadLinks() {
+  try {
+    const res = await listLinks()
+    links.value = res.links || []
+  } catch { /* 已提示 */ }
+}
+
+async function loadTemplates() {
+  try {
+    const res = await listTemplates(1, 100)
+    templates.value = res.items || []
+  } catch { /* 已提示 */ }
+}
+
+async function loadTasks() {
+  loading.value = true
+  try {
+    const res = await listProcessTasks({ page: page.value, page_size: pageSize, task_type: activeType.value })
+    if (activeType.value === 'cut') cutTasks.value = res.items || []
+    else extractTasks.value = res.items || []
+    total.value = res.total
+  } catch { /* 已提示 */ } finally {
+    loading.value = false
+  }
+}
+
+function onTypeChange() {
+  page.value = 1
+  loadTasks()
+}
+
+function onPageChange(p: number) {
+  page.value = p
+  loadTasks()
+}
+
+function openStartDialog() {
+  startForm.task_type = 'cut'
+  startForm.mode = 'single'
+  startForm.steps = []
+  startForm.file_id = ''
+  startForm.split_rule = 'auto'
+  startForm.link_code = ''
+  startForm.extract_template = ''
+  linkConcepts.value = []
+  // 支持从文件详情页跳转预选
+  const qid = typeof route.query.file_id === 'string' ? route.query.file_id : undefined
+  if (qid) {
+    startForm.file_id = qid
+    if (!files.value.some((f) => f.file_id === qid)) {
+      getFile(qid).then((d) => { files.value = [d, ...files.value] }).catch(() => {})
+    }
+  }
+  startDialog.title = '发起处理任务'
+  startDialog.visible = true
+}
+
+function onTaskTypeRadio() {
+  linkConcepts.value = []
+  if (startForm.task_type === 'extract' && !templates.value.length) loadTemplates()
+}
+
+async function onLinkForExtract(linkCode?: string) {
+  linkConcepts.value = []
+  if (!linkCode) return
+  try {
+    const res = await getLinkDetail(linkCode)
+    linkConcepts.value = (res.concepts || []).map((c) => c.type_name)
+  } catch { /* 已提示 */ }
+}
+
+async function submitStart() {
+  if (!startForm.file_id) {
+    ElMessage.warning('请选择文件')
+    return
+  }
+  if (startForm.mode === 'plan') {
+    if (!startForm.steps.length) {
+      ElMessage.warning('请选择至少一个执行步骤')
+      return
+    }
+    const needExtract = startForm.steps.includes('extract')
+    if (needExtract && !startForm.link_code) {
+      ElMessage.warning('流水线含抽取任务，请选择 schema 链路')
+      return
+    }
+    if (needExtract && !startForm.extract_template) {
+      ElMessage.warning('流水线含抽取任务，请选择抽取规则模板')
+      return
+    }
+  } else if (startForm.task_type === 'cut') {
+    if (!startForm.split_rule) {
+      ElMessage.warning('请选择切分规则')
+      return
+    }
+  } else {
+    if (!startForm.link_code) {
+      ElMessage.warning('请选择 schema 链路')
+      return
+    }
+    if (!startForm.extract_template) {
+      ElMessage.warning('请选择抽取规则模板')
+      return
+    }
+  }
+  startDialog.saving = true
+  try {
+    if (startForm.mode === 'plan') {
+      await createProcessPlan({
+        file_id: startForm.file_id,
+        steps: startForm.steps,
+        split_rule: startForm.split_rule,
+        link_code: startForm.link_code || null,
+        extract_template: startForm.extract_template || null,
+      })
+      ElMessage.success('流水线已创建，按步骤依次执行')
+      startDialog.visible = false
+      page.value = 1
+      await loadTasks()
+      return
+    }
+    if (startForm.task_type === 'cut') {
+      await startCutTask({
+        file_id: startForm.file_id,
+        split_rule: startForm.split_rule,
+        link_code: startForm.link_code || null,
+      })
+      ElMessage.success('切分任务已发起')
+    } else {
+      await startExtractTask({
+        file_id: startForm.file_id,
+        link_code: startForm.link_code,
+        extract_template: startForm.extract_template,
+      })
+      ElMessage.success('抽取任务已发起')
+    }
+    startDialog.visible = false
+    activeType.value = startForm.task_type
+    page.value = 1
+    await loadTasks()
+  } catch { /* 已提示 */ } finally {
+    startDialog.saving = false
+  }
+}
+
+async function onStop(task: ProcessTaskResp) {
+  try {
+    await ElMessageBox.confirm(`确认停止任务「${task.task_id}」吗？停止后该任务不再流转。`, '停止任务', {
+      type: 'warning',
+      confirmButtonText: '停止',
+      cancelButtonText: '取消',
+    })
+  } catch { return }
+  try {
+    await stopTask(task.task_id)
+    ElMessage.success('任务已停止')
+    await loadTasks()
+  } catch { /* 已提示 */ }
+}
+
+function gotoReview(task: ProcessTaskResp) {
+  const base = task.task_type === 'cut' ? '/cut' : '/extraction'
+  window.open(`${base}?doc_id=${task.file_id}`, '_blank')
+}
+
+onMounted(() => {
+  loadTasks()
+  loadFiles()
+  loadLinks()
+  loadTemplates()
+})
+</script>
+
+<style scoped>
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.link-concepts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.plan-hint {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.8;
+  margin-top: 4px;
+}
+.plan-step-tag {
+  margin-right: 4px;
+}
+</style>

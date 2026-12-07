@@ -10,6 +10,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '工作台' } },
       { path: 'files', name: 'files', component: () => import('@/views/files/FileListView.vue'), meta: { title: '文件库' } },
       { path: 'files/:id', name: 'file-detail', component: () => import('@/views/files/FileDetailView.vue'), meta: { title: '文件详情' } },
+      { path: 'process', name: 'process-task', component: () => import('@/views/processing/ProcessTaskView.vue'), meta: { title: '处理任务' } },
       { path: 'cut', name: 'cut-review', component: () => import('@/views/processing/CutReviewView.vue'), meta: { title: '切分审核' } },
       { path: 'extraction', name: 'extraction-review', component: () => import('@/views/processing/ExtractionReviewView.vue'), meta: { title: '抽取审核' } },
       { path: 'graph', name: 'graph', component: () => import('@/views/graph/GraphView.vue'), meta: { title: '知识图谱' } },

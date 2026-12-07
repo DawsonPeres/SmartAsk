@@ -35,6 +35,7 @@
         <div class="action-card mt-16">
           <h4 class="action-title">操作入口</h4>
           <div class="action-buttons">
+            <el-button type="primary" :icon="Timer" @click="goProcess">处理任务</el-button>
             <el-button type="primary" :icon="Scissor" @click="goCut">切分审核</el-button>
             <el-button type="primary" :icon="MagicStick" @click="goExtraction">抽取审核</el-button>
             <el-button :icon="Download" :loading="downloading" @click="handleDownload">下载文件</el-button>
@@ -49,7 +50,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Back, Download, Scissor, MagicStick, Document, Picture } from '@element-plus/icons-vue'
+import { Back, Download, Scissor, MagicStick, Document, Picture, Timer } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -98,6 +99,10 @@ async function handleDownload() {
   } finally {
     downloading.value = false
   }
+}
+
+function goProcess() {
+  router.push(`/process?file_id=${fileId.value}`)
 }
 
 function goCut() {
