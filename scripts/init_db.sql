@@ -481,3 +481,19 @@ CREATE TABLE IF NOT EXISTS `file_process_task` (
     KEY `idx_process_task_link` (`link_code`),
     KEY `idx_process_task_plan` (`plan_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '文件处理任务（切分/抽取双线中间模块）';
+
+-- ---------------------------------------------------------------------
+-- 文件处理任务日志
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `file_process_log` (
+    `log_id`    VARCHAR(64)  NOT NULL COMMENT '日志ID（字符串主键）',
+    `task_id`   VARCHAR(64)  NOT NULL COMMENT '关联处理任务ID',
+    `file_id`   VARCHAR(64)  DEFAULT NULL COMMENT '关联文件ID',
+    `stage`     VARCHAR(32)  DEFAULT NULL COMMENT '阶段 preprocess/cut/extract/organize/import/embed_upload',
+    `level`     VARCHAR(16)  NOT NULL DEFAULT 'info' COMMENT '级别 info/warning/error',
+    `message`   TEXT         DEFAULT NULL COMMENT '日志内容',
+    `create_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`log_id`),
+    KEY `idx_process_log_task` (`task_id`),
+    KEY `idx_process_log_file` (`file_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '文件处理任务日志';

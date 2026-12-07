@@ -83,3 +83,11 @@ export function getNeo4jGraphByTask(fileId: string, limit = 200) {
 export function expandNeo4jEntity(entityId: string, limit = 200) {
   return get<Neo4jGraphData>('/knowledge/graph/neo4j/expand', { entity_id: entityId, limit })
 }
+
+export function getConceptEntities(typeName: string, keyword?: string, page = 1, pageSize = 50) {
+  return get<Neo4jSearchResp>('/knowledge/graph/neo4j/concept-entities', { type_name: typeName, keyword, page, page_size: pageSize })
+}
+
+export function getTaskEntities(fileId: string, keyword?: string, page = 1, pageSize = 50) {
+  return get<Neo4jSearchResp & { file_name?: string | null }>('/knowledge/graph/neo4j/task-entities', { file_id: fileId, keyword, page, page_size: pageSize })
+}

@@ -173,7 +173,7 @@
       width="640px"
     >
       <el-form ref="itemFormRef" :model="itemForm" :rules="itemRules" label-width="90px">
-        <el-form-item label="Schema链路" prop="link_code">
+        <el-form-item label="Schema链路" prop="link_code" v-if="selectedCategory === 'extract'">
           <el-select
             v-model="itemForm.link_code"
             placeholder="请选择 Schema 链路（可选）"
@@ -184,43 +184,62 @@
             <el-option v-for="l in links" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
           </el-select>
         </el-form-item>
-        <el-form-item label="实体类型" prop="entity_type_code">
-          <el-select
-            v-model="itemForm.entity_type_code"
-            placeholder="从 schema 中选择实体类型（必填）"
-            filterable
-            :loading="schemaEntitiesLoading"
-            @change="onSchemaEntityChange"
-          >
-            <el-option
-              v-for="e in schemaEntities"
-              :key="e.type_code"
-              :value="e.type_code"
-              :label="e.type_name"
+
+        <!-- 抽取模板：概念 + 属性 -->
+        <template v-if="selectedCategory === 'extract'">
+          <el-form-item label="实体类型" prop="entity_type_code">
+            <el-select
+              v-model="itemForm.entity_type_code"
+              placeholder="从 schema 中选择实体类型（必填）"
+              filterable
+              :loading="schemaEntitiesLoading"
+              @change="onSchemaEntityChange"
             >
-              <span>{{ e.type_name }}</span>
-              <span class="text-secondary">（{{ e.type_code }}）</span>
-            </el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item label="属性" prop="attr_name">
-          <el-select
-            v-model="itemForm.attr_name"
-            placeholder="选择该实体的属性（留空表示实体本身）"
-            clearable
-            filterable
-            :disabled="!schemaEntityAttrs.length"
-          >
-            <el-option v-for="a in schemaEntityAttrs" :key="a" :value="a" :label="a" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="规则类型" prop="rule_type">
-          <el-radio-group v-model="itemForm.rule_type">
-            <el-radio value="prompt">模型提示词</el-radio>
-            <el-radio value="regex">正则匹配</el-radio>
-            <el-radio value="image">图片</el-radio>
-          </el-radio-group>
-        </el-form-item>
+              <el-option
+                v-for="e in schemaEntities"
+                :key="e.type_code"
+                :value="e.type_code"
+                :label="e.type_name"
+              >
+                <span>{{ e.type_name }}</span>
+                <span class="text-secondary">（{{ e.type_code }}）</span>
+              </el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="属性" prop="attr_name">
+            <el-select
+              v-model="itemForm.attr_name"
+              placeholder="选择该实体的属性（留空表示实体本身）"
+              clearable
+              filterable
+              :disabled="!schemaEntityAttrs.length"
+            >
+              <el-option v-for="a in schemaEntityAttrs" :key="a" :value="a" :label="a" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="规则类型" prop="rule_type">
+            <el-radio-group v-model="itemForm.rule_type">
+              <el-radio value="prompt">模型提示词</el-radio>
+              <el-radio value="regex">正则匹配</el-radio>
+              <el-radio value="image">图片</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </template>
+
+        <!-- 切分模板：标题种类 + 正则 -->
+        <template v-else>
+          <el-form-item label="标题种类" prop="attr_name" required>
+            <el-select v-model="itemForm.attr_name" placeholder="选择切分标题种类" style="width: 100%">
+              <el-option value="auto" label="自动（优先一级标题）" />
+              <el-option value="h1" label="一级标题" />
+              <el-option value="h2" label="二级标题" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="正则表达式" prop="rule_text">
+            <el-input v-model="itemForm.rule_text" type="textarea" :rows="2" placeholder="可选，按正则切分（如：^第\d+章）" />
+          </el-form-item>
+          <el-input v-model="itemForm.entity_type" type="hidden" />
+        </template>
         <el-form-item label="规则内容" prop="rule_text">
           <el-input
             v-model="itemForm.rule_text"
@@ -372,6 +391,9 @@ const templatesLoading = ref(false)
 const selectedCode = ref('')
 const detail = ref<RuleTemplateDetail | null>(null)
 const itemsLoading = ref(false)
+
+/** 当前选中模板的规则类别（extract-抽取 / cut-切分） */
+const selectedCategory = computed<'extract' | 'cut'>(() => detail.value?.template?.rule_category || 'extract')
 
 /** 按实体类型分组的规则项列表（用于右侧分组展示） */
 const groupedItems = computed(() => {
@@ -623,17 +645,19 @@ function openEditItem(item: RuleItemResp) {
 async function submitItemForm() {
   const valid = await itemFormRef.value?.validate().catch(() => false)
   if (!valid) return
-  if (!itemForm.entity_type_code) {
+  const isCut = selectedCategory.value === 'cut'
+  if (!isCut && !itemForm.entity_type_code) {
     ElMessage.warning('请从 schema 中选择实体类型')
     return
   }
   itemSaving.value = true
   try {
     const payload = {
-      link_code: itemForm.link_code || null,
-      link_name: itemForm.link_name || null,
-      entity_type: itemForm.entity_type,
-      entity_type_code: itemForm.entity_type_code || null,
+      link_code: isCut ? null : (itemForm.link_code || null),
+      link_name: isCut ? null : (itemForm.link_name || null),
+      // 切分模板规则项：entity_type 固定 "split"，attr_name=标题种类，rule_text=正则
+      entity_type: isCut ? 'split' : itemForm.entity_type,
+      entity_type_code: isCut ? null : (itemForm.entity_type_code || null),
       attr_name: itemForm.attr_name || null,
       rule_text: itemForm.rule_text || null,
       new_rule_text: itemForm.new_rule_text || null,

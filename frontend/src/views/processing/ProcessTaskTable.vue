@@ -75,12 +75,33 @@
       <el-descriptions-item label="开始时间">{{ current.started_at || '-' }}</el-descriptions-item>
       <el-descriptions-item label="完成时间">{{ current.finished_at || '-' }}</el-descriptions-item>
     </el-descriptions>
+
+    <!-- CSV 下载（抽取任务） -->
+    <div v-if="current && current.task_type === 'extract' && current.status === 'done'" class="csv-download">
+      <el-button size="small" type="primary" @click="downloadCsv('entities.csv')">下载实体 CSV</el-button>
+      <el-button size="small" type="primary" @click="downloadCsv('relations.csv')">下载关系 CSV</el-button>
+    </div>
+
+    <!-- 任务日志 -->
+    <div class="log-section">
+      <div class="log-title">任务日志</div>
+      <div v-loading="logsLoading" class="log-list">
+        <div v-for="log in logs" :key="log.log_id" class="log-item">
+          <span class="log-stage">{{ log.stage || '-' }}</span>
+          <span class="log-msg">{{ log.message || '' }}</span>
+          <span class="log-time">{{ log.create_at || '' }}</span>
+        </div>
+        <EmptyState v-if="!logsLoading && !logs.length" description="暂无日志" :image-size="40" />
+      </div>
+    </div>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { getProcessTaskLogs, downloadTaskFile } from '@/api/process'
 import type { ProcessTaskResp } from '@/types/process'
 
 defineProps<{
@@ -93,6 +114,9 @@ defineEmits<{
   stop: [task: ProcessTaskResp]
   goto: [task: ProcessTaskResp]
 }>()
+
+const logs = ref<{ log_id: string; stage?: string | null; level: string; message?: string | null; create_at?: string | null }[]>([])
+const logsLoading = ref(false)
 
 const detailVisible = ref(false)
 const current = ref<ProcessTaskResp | null>(null)
@@ -113,7 +137,11 @@ function statusTagType(s?: string | null) {
 
 function stageLabel(s?: string | null): string {
   return {
-    parse: '解析', cut: '切分', extract: '抽取', review: '审核',
+    preprocess: '文件前处理', cut: '切分中', embed_upload: '入库中',
+    extract: '抽取中', organize: '整理中', import: '入库中',
+    cut_done: '切分成功', cut_failed: '切分失败',
+    extract_done: '抽取成功', extract_failed: '抽取失败',
+    done: '完成', failed: '失败', review: '审核',
   }[s || ''] || s || '-'
 }
 
@@ -135,9 +163,25 @@ function progressStatus(row: ProcessTaskResp): 'exception' | 'success' | undefin
   return undefined
 }
 
-function viewDetail(row: ProcessTaskResp) {
+async function viewDetail(row: ProcessTaskResp) {
   current.value = row
   detailVisible.value = true
+  logs.value = []
+  logsLoading.value = true
+  try {
+    const res = await getProcessTaskLogs(row.task_id)
+    logs.value = res.logs || []
+  } catch { /* 已提示 */ } finally {
+    logsLoading.value = false
+  }
+}
+
+async function downloadCsv(filename: string) {
+  if (!current.value) return
+  try {
+    await downloadTaskFile(current.value.task_id, filename)
+    ElMessage.success('已开始下载')
+  } catch { /* 已提示 */ }
 }
 </script>
 
@@ -162,5 +206,48 @@ function viewDetail(row: ProcessTaskResp) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.csv-download {
+  margin-top: 12px;
+  display: flex;
+  gap: 8px;
+}
+.log-section {
+  margin-top: 12px;
+}
+.log-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+.log-list {
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px;
+}
+.log-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+  border-bottom: 1px dashed #f0f0f0;
+}
+.log-stage {
+  color: #409eff;
+  flex-shrink: 0;
+  min-width: 80px;
+}
+.log-msg {
+  color: #606266;
+  flex: 1;
+}
+.log-time {
+  color: #c0c4cc;
+  flex-shrink: 0;
+  font-size: 11px;
 }
 </style>

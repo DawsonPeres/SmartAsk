@@ -115,6 +115,111 @@ class Neo4jGraphService:
             items.append(node)
         return {"items": items, "total": len(items)}
 
+    # ---------------- 按概念查实体列表 ----------------
+
+    def list_entities_by_concept(
+        self,
+        type_name: str,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
+        """按概念（类型标签）查询实体列表，支持名称模糊搜索。
+
+        概念 = graph_entity_type.type_name（中文标签），Neo4j 节点挂该标签。
+        返回 {"items": [节点 dict], "total", "page", "page_size"}。
+        """
+        type_name = str(type_name or "").strip()
+        if not type_name:
+            raise InvalidParamsError("type_name 不能为空")
+        page = max(1, int(page or 1))
+        page_size = min(max(int(page_size or 50), 1), 100)
+        keyword = str(keyword or "").strip() or None
+        where = "$type IN labels(n)"
+        params: dict[str, Any] = {"type": type_name}
+        if keyword:
+            where += " AND coalesce(n.name, n.title) CONTAINS $kw"
+            params["kw"] = keyword
+        cypher = (
+            f"MATCH (n) WHERE {where} "
+            "RETURN n ORDER BY coalesce(n.name, n.title) SKIP $skip LIMIT $limit"
+        )
+        params["skip"] = (page - 1) * page_size
+        params["limit"] = page_size
+        try:
+            rows = self.client.execute_read_raw(cypher, params)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("按概念查询实体失败: %s", exc)
+            return {"items": [], "total": 0, "page": page, "page_size": page_size}
+        items = [self._node_to_dict(r.get("n")) for r in rows if r.get("n") is not None]
+        # 总数（独立计数查询）
+        count = 0
+        try:
+            count_rows = self.client.execute_read_raw(
+                f"MATCH (n) WHERE {where} RETURN count(n) AS total",
+                {"type": type_name, **({"kw": keyword} if keyword else {})},
+            )
+            count = int(count_rows[0].get("total") or 0) if count_rows else 0
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("按概念统计实体失败: %s", exc)
+            count = len(items)
+        return {"items": items, "total": count, "page": page, "page_size": page_size}
+
+    # ---------------- 按任务查实体列表 ----------------
+
+    def list_entities_by_task(
+        self,
+        file_id: str,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
+        """按抽取任务（文件）查询实体列表，支持名称模糊搜索。
+
+        通过 REL 关系 source_doc_id 过滤（关系端点实体），兼容节点自身 source_doc_id。
+        返回 {"items": [节点 dict], "total", "page", "page_size", "file_name"}。
+        """
+        file_id = str(file_id or "").strip()
+        if not file_id:
+            raise InvalidParamsError("file_id 不能为空")
+        page = max(1, int(page or 1))
+        page_size = min(max(int(page_size or 50), 1), 100)
+        keyword = str(keyword or "").strip() or None
+        with SessionLocal() as db:
+            file = db.get(FileInfo, file_id)
+        file_name = file.original_name if file else None
+
+        # 关系端点实体（source_doc_id 过滤 REL）
+        rel_where = "r.source_doc_id = $file_id"
+        params: dict[str, Any] = {"file_id": file_id}
+        if keyword:
+            rel_where += " AND coalesce(s.name, s.title) CONTAINS $kw"
+            params["kw"] = keyword
+        cypher = (
+            f"MATCH (s)-[r:REL {{source_doc_id: $file_id}}]->(o) "
+            f"WHERE {rel_where} "
+            "RETURN s ORDER BY coalesce(s.name, s.title) SKIP $skip LIMIT $limit"
+        )
+        params["skip"] = (page - 1) * page_size
+        params["limit"] = page_size
+        try:
+            rows = self.client.execute_read_raw(cypher, params)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("按任务查询实体失败: %s", exc)
+            return {"items": [], "total": 0, "page": page, "page_size": page_size, "file_name": file_name}
+        items = [self._node_to_dict(r.get("s")) for r in rows if r.get("s") is not None]
+        count = len(items)
+        try:
+            count_rows = self.client.execute_read_raw(
+                f"MATCH (s)-[r:REL {{source_doc_id: $file_id}}]->(o) WHERE {rel_where} RETURN count(DISTINCT s) AS total",
+                {"file_id": file_id, **({"kw": keyword} if keyword else {})},
+            )
+            count = int(count_rows[0].get("total") or 0) if count_rows else len(items)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("按任务统计实体失败: %s", exc)
+            count = len(items)
+        return {"items": items, "total": count, "page": page, "page_size": page_size, "file_name": file_name}
+
     # ---------------- 按实体查询子图 ----------------
 
     def graph_by_entity(self, entity_id: str, depth: int = 1, limit: int = 200) -> dict[str, Any]:

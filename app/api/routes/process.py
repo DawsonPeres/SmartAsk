@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 
 from app.core.response import ApiResponse, PageData
 from app.schemas.common import PageReq
@@ -127,3 +128,27 @@ def get_task_progress(
 ) -> ApiResponse[ProcessTaskProgressResp]:
     """任务实时进度。"""
     return ApiResponse.ok(_service().progress(task_id))
+
+
+@router.get("/tasks/{task_id}/logs", response_model=ApiResponse[dict])
+def get_task_logs(
+    task_id: str,
+) -> ApiResponse[dict]:
+    """任务日志列表。"""
+    return ApiResponse.ok(_service().list_logs(task_id))
+
+
+@router.get("/tasks/{task_id}/files/{filename}")
+def get_task_file(
+    task_id: str,
+    filename: str,
+) -> StreamingResponse:
+    """下载任务导出 CSV 文件（entities.csv / relations.csv）。"""
+    from urllib.parse import quote
+
+    data = _service().get_export_file(task_id, filename)
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+    }
+    media = "text/csv; charset=utf-8" if filename.endswith(".csv") else "application/octet-stream"
+    return StreamingResponse(iter([data]), media_type=media, headers=headers)

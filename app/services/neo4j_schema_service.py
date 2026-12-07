@@ -146,6 +146,7 @@ class Neo4jSchemaService:
         self.db.refresh(row)
         # 同步 Neo4j：MERGE 标签（公共基标签 + 中文类型标签）
         self._sync_entity_label(type_name)
+        self._sync_entity_type_to_neo4j(row)
         return self._entity_type_to_dict(row)
 
     def update_entity_type(self, type_id: int, type_name: str | None = None,
@@ -170,6 +171,7 @@ class Neo4jSchemaService:
         # 类型名变化 → Neo4j 标签改名（旧标签 → 新标签）
         if row.type_name != old_name:
             self._rename_entity_label(old_name, row.type_name)
+        self._sync_entity_type_to_neo4j(row)
         return self._entity_type_to_dict(row)
 
     def delete_entity_type(self, type_id: int) -> dict[str, Any]:
@@ -181,6 +183,7 @@ class Neo4jSchemaService:
         row.is_deleted = 1
         row.status = 0
         self.db.commit()
+        self._delete_schema_meta("entity_type", row.type_code)
         return {"success": True, "deleted": type_id, "type_name": type_name}
 
     # ===================== 关系类型 CRUD =====================
@@ -206,6 +209,7 @@ class Neo4jSchemaService:
         self.db.add(row)
         self.db.commit()
         self.db.refresh(row)
+        self._sync_relation_type_to_neo4j(row)
         return self._relation_type_to_dict(row)
 
     def update_relation_type(self, type_id: int, relation_name: str | None = None,
@@ -230,6 +234,7 @@ class Neo4jSchemaService:
         self.db.refresh(row)
         if row.relation_name != old_name:
             self._rename_relation_type(old_name, row.relation_name)
+        self._sync_relation_type_to_neo4j(row)
         return self._relation_type_to_dict(row)
 
     def delete_relation_type(self, type_id: int) -> dict[str, Any]:
@@ -241,6 +246,7 @@ class Neo4jSchemaService:
         row.is_deleted = 1
         row.status = 0
         self.db.commit()
+        self._delete_schema_meta("relation_type", row.relation_code)
         return {"success": True, "deleted": type_id, "relation_name": rel_name}
 
     # ===================== 映射规则 =====================
@@ -381,6 +387,67 @@ class Neo4jSchemaService:
 
     # ===================== 内部实现 =====================
 
+    # ===================== Neo4j SchemaMeta 同步 =====================
+
+    def _sync_entity_type_to_neo4j(self, row: GraphEntityType) -> None:
+        """将实体类型结构写入 Neo4j SchemaMeta 节点（幂等 MERGE）。
+
+        (:SchemaMeta {kind:'entity_type', type_code}) 为唯一标识，
+        属性含 type_name/description；attributes 序列化为 JSON 字符串存储
+        （Neo4j 属性不支持 Map 数组）。
+        """
+        try:
+            import json
+            cypher = (
+                "MERGE (sm:SchemaMeta {kind:'entity_type', type_code: $type_code}) "
+                "SET sm.type_name = $type_name, sm.description = $description, "
+                "sm.attributes_json = $attributes_json, sm.status = $status"
+            )
+            self.client.execute_write(cypher, {
+                "type_code": row.type_code,
+                "type_name": row.type_name,
+                "description": row.description,
+                "attributes_json": json.dumps(row.attributes or [], ensure_ascii=False),
+                "status": row.status,
+            })
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("同步实体类型到 Neo4j 失败: %s", exc)
+
+    def _sync_relation_type_to_neo4j(self, row: GraphRelationType) -> None:
+        """将关系类型结构写入 Neo4j SchemaMeta 节点（幂等 MERGE）。"""
+        try:
+            cypher = (
+                "MERGE (sm:SchemaMeta {kind:'relation_type', relation_code: $relation_code}) "
+                "SET sm.relation_name = $relation_name, sm.from_type = $from_type, "
+                "sm.to_type = $to_type, sm.description = $description, sm.status = $status"
+            )
+            self.client.execute_write(cypher, {
+                "relation_code": row.relation_code,
+                "relation_name": row.relation_name,
+                "from_type": row.from_type,
+                "to_type": row.to_type,
+                "description": row.description,
+                "status": row.status,
+            })
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("同步关系类型到 Neo4j 失败: %s", exc)
+
+    def _delete_schema_meta(self, kind: str, code: str) -> None:
+        """删除（标记停用）Neo4j SchemaMeta 节点。"""
+        try:
+            cypher = (
+                "MATCH (sm:SchemaMeta {kind: $kind, type_code: $code}) "
+                "SET sm.status = 0"
+            )
+            if kind == "relation_type":
+                cypher = (
+                    "MATCH (sm:SchemaMeta {kind: $kind, relation_code: $code}) "
+                    "SET sm.status = 0"
+                )
+            self.client.execute_write(cypher, {"kind": kind, "code": code})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("删除 Neo4j SchemaMeta 失败: %s", exc)
+
     def _sync_entity_label(self, type_name: str) -> None:
         """幂等校验实体类型标签可用（Neo4j 标签随节点创建而隐式出现）。
 
@@ -467,4 +534,3 @@ class Neo4jSchemaService:
 
 
 neo4j_schema_service: Neo4jSchemaService = Neo4jSchemaService()
-

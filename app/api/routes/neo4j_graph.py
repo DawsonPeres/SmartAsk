@@ -40,6 +40,42 @@ def search_entities(
     return ApiResponse.ok(_service().search_entities(keyword, limit=limit))
 
 
+@router.get("/concept-entities", response_model=ApiResponse[dict])
+def concept_entities(
+    type_name: str,
+    keyword: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> ApiResponse[dict]:
+    """按概念（类型标签）查询实体列表，支持名称搜索。"""
+    return ApiResponse.ok(
+        _service().list_entities_by_concept(
+            type_name=type_name,
+            keyword=keyword,
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
+@router.get("/task-entities", response_model=ApiResponse[dict])
+def task_entities(
+    file_id: str,
+    keyword: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> ApiResponse[dict]:
+    """按抽取任务（文件）查询实体列表，支持名称搜索。"""
+    return ApiResponse.ok(
+        _service().list_entities_by_task(
+            file_id=file_id,
+            keyword=keyword,
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
 @router.get("/by-entity", response_model=ApiResponse[dict])
 def graph_by_entity(
     entity_id: str,

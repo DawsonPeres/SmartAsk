@@ -1,5 +1,5 @@
 /** 文件处理任务接口：/knowledge/process 系列 */
-import { get, post } from './http'
+import { get, post, download } from './http'
 import type { PageData } from '@/types/common'
 import type {
   ProcessPlanCreateReq,
@@ -40,4 +40,12 @@ export function getProcessTask(taskId: string) {
 
 export function getProcessTaskProgress(taskId: string) {
   return get<ProcessTaskProgressResp>(`/knowledge/process/tasks/${taskId}/progress`)
+}
+
+export function getProcessTaskLogs(taskId: string) {
+  return get<{ logs: { log_id: string; task_id: string; file_id?: string | null; stage?: string | null; level: string; message?: string | null; create_at?: string | null }[] }>(`/knowledge/process/tasks/${taskId}/logs`)
+}
+
+export function downloadTaskFile(taskId: string, filename: string) {
+  return get(`/knowledge/process/tasks/${taskId}/files/${filename}`)
 }

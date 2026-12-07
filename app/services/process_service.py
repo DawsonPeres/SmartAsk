@@ -51,8 +51,6 @@ class ProcessService:
         self,
         file_id: str,
         split_rule: str = "auto",
-        link_code: str | None = None,
-        link_codes: list[str] | None = None,
         split_template: str | None = None,
         plan_id: str | None = None,
         seq: int = 1,
@@ -61,8 +59,9 @@ class ProcessService:
         """发起切分任务。
 
         校验文件存在、切分规则合法；split_template 存在时校验为切分规则模板。
+        切分不需要 schema 链路/实体维度，仅按切分模板（标题种类/正则）切分。
         同文件已有进行中的切分任务时幂等返回。
-        流程：创建任务(processing) -> 解析 -> 切分暂存 -> 待切分审核。
+        流程：创建任务(processing) -> 文件前处理 -> 切分中 -> 入库中(Milvus) -> 完成。
         返回任务 dict。
         """
         file_id = str(file_id or "").strip()
@@ -71,16 +70,7 @@ class ProcessService:
         split_rule = str(split_rule or "auto").strip() or "auto"
         if split_rule not in _VALID_SPLIT_RULES:
             raise InvalidParamsError(f"切分规则只能为 {_VALID_SPLIT_RULES}")
-        link_code = str(link_code or "").strip() or None
         split_template = str(split_template or "").strip() or None
-        # 归一化链路列表（切分线链路为可选辅助）
-        codes: list[str] = []
-        if link_codes:
-            codes = [str(c).strip() for c in link_codes if str(c).strip()]
-        if link_code:
-            if link_code not in codes:
-                codes.append(link_code)
-        link_code = codes[0] if codes else None
 
         self._file_service.get(file_id)
         with SessionLocal() as db:
@@ -96,13 +86,11 @@ class ProcessService:
                 plan_id=plan_id,
                 seq=seq,
                 next_task_id=next_task_id,
-                link_code=link_code,
-                link_codes=codes or None,
                 split_rule=split_rule,
                 split_template=split_template,
                 status="processing",
-                stage="parse",
-                progress={"parse": 50},
+                stage="preprocess",
+                progress={"preprocess": 10},
                 started_at=datetime.now(),
             )
             db.add(task)
@@ -186,8 +174,8 @@ class ProcessService:
                 concepts=concepts,
                 extract_template=extract_template,
                 status="processing",
-                stage="parse",
-                progress={"parse": 50},
+                stage="preprocess",
+                progress={"preprocess": 10},
                 started_at=datetime.now(),
             )
             db.add(task)
@@ -313,23 +301,70 @@ class ProcessService:
         plan_id: str | None = None,
         split_template: str | None = None,
     ) -> dict[str, Any]:
-        """执行切分任务主体：解析 -> 切分暂存 -> 完成；完成后推进流水线。"""
+        """执行切分任务流水线：文件前处理 -> 切分中 -> 入库中(Milvus) -> 完成。
+
+        进度阶段：preprocess / cut / embed_upload / done|failed。
+        每个切片生成向量写入 Milvus，同时切片落 MySQL file_slice。
+        """
+        from app.connectors.milvus import milvus_client
+        from app.utils.embedding import embed_texts
+
         try:
-            self._update_progress(task_id, {"parse": 100, "cut": 20})
-            self._cut_service.split(
+            # 1) 文件前处理：解析文档
+            self._log(task_id, file_id, "preprocess", "开始文件前处理（解析文档）")
+            self._update_progress(task_id, {"preprocess": 60})
+            parsed = self._parse_service.parse_document(file_id)
+            markdown = (parsed.get("markdown") or "").strip()
+            if not markdown:
+                raise SmartAskError(detail="文档解析结果为空")
+            self._log(task_id, file_id, "preprocess", f"文件前处理完成，内容长度 {len(markdown)}")
+            self._update_progress(task_id, {"preprocess": 100})
+
+            # 2) 切分中：按模板切分
+            self._update_stage(task_id, "cut")
+            self._log(task_id, file_id, "cut", f"开始切分（策略 {split_rule}，模板 {split_template or '手动'}）")
+            slices = self._cut_service.split(
                 file_id,
                 split_category=split_rule,
                 split_template=split_template,
             )
-            self._update_stage(task_id, "cut")
+            self._update_progress(task_id, {"cut": 100})
+            self._log(task_id, file_id, "cut", f"切分完成，共 {len(slices)} 个切片")
+
+            # 3) 入库中：向量化 + 写入 Milvus + 落 MySQL
+            self._update_stage(task_id, "embed_upload")
+            self._log(task_id, file_id, "embed_upload", "开始向量化与 Milvus 入库")
+            texts = [s.chunk_content or "" for s in slices]
+            vectors = embed_texts(texts) if texts else []
+            payloads = [
+                {
+                    "file_id": file_id,
+                    "chunk_index": s.chunk_index,
+                    "content": (s.chunk_content or "")[:500],
+                    "title": (s.chunk_location or {}).get("title") if isinstance(s.chunk_location, dict) else None,
+                }
+                for s in slices
+            ]
+            ids = [s.slice_id for s in slices]
+            if ids:
+                milvus_client.create_collection_if_missing()
+                milvus_client.insert_vectors(ids, vectors, payloads)
+                self._log(task_id, file_id, "embed_upload", f"Milvus 入库完成，{len(ids)} 条向量")
+            self._update_progress(task_id, {"embed_upload": 100})
+
+            # 4) 完成
+            self._update_stage(task_id, "cut_done")
+            self._log(task_id, file_id, "done", "切分成功")
             self._finish(task_id, status="done", plan_id=plan_id)
             return self.get(task_id)
         except SmartAskError as exc:
-            self._fail(task_id, str(exc.detail))
+            self._fail(task_id, str(exc.detail), stage="cut_failed")
+            self._log(task_id, file_id, "cut_failed", f"切分失败: {exc.detail}", level="error")
             raise
         except Exception as exc:  # noqa: BLE001
             logger.error("切分任务失败: file_id=%s error=%s", file_id, exc)
-            self._fail(task_id, str(exc))
+            self._fail(task_id, str(exc), stage="cut_failed")
+            self._log(task_id, file_id, "cut_failed", f"切分失败: {exc}", level="error")
             raise SmartAskError(detail=f"切分任务失败: {exc}") from exc
 
     def _run_extract(
@@ -339,24 +374,73 @@ class ProcessService:
         extract_template: str,
         plan_id: str | None = None,
     ) -> dict[str, Any]:
-        """执行抽取任务主体：解析+切分 -> 抽取落库 -> 完成；完成后推进流水线。"""
+        """执行抽取任务流水线：文件前处理 -> 抽取中 -> 整理中(CSV) -> 入库中(Neo4j) -> 完成。
+
+        进度阶段：preprocess / extract / organize / import / done|failed。
+        整理中生成实体/关系 CSV（存 upload/export/{task_id}/，可下载）；
+        入库中调用 graph_import_service 写入 Neo4j。
+        """
+        from app.services.csv_service import CsvService
+        from app.services.graph_import_service import GraphImportService
+
         try:
-            self._update_progress(task_id, {"parse": 100, "extract": 20})
+            # 1) 文件前处理：解析
+            self._log(task_id, file_id, "preprocess", "开始文件前处理（解析文档）")
+            self._update_progress(task_id, {"preprocess": 60})
+            parsed = self._parse_service.parse_document(file_id)
+            markdown = (parsed.get("markdown") or "").strip()
+            if not markdown:
+                raise SmartAskError(detail="文档解析结果为空")
+            self._log(task_id, file_id, "preprocess", f"文件前处理完成，内容长度 {len(markdown)}")
+            self._update_progress(task_id, {"preprocess": 100})
+
+            # 2) 抽取中：按抽取模板抽取概念实体及属性
             self._update_stage(task_id, "extract")
+            self._log(task_id, file_id, "extract", f"开始抽取（模板 {extract_template}）")
             self._extract_service.extract_with_rules(
                 file_id,
                 template_code=extract_template,
                 re_extract=False,
             )
-            self._update_progress(task_id, {"parse": 100, "extract": 100})
+            self._update_progress(task_id, {"extract": 100})
+            self._log(task_id, file_id, "extract", "抽取完成")
+
+            # 3) 整理中：生成 CSV（实体 + 关系）
+            self._update_stage(task_id, "organize")
+            self._log(task_id, file_id, "organize", "开始整理生成 CSV")
+            csv_service = CsvService()
+            entity_bytes, entity_count = csv_service.export_entities(file_id)
+            rel_bytes, rel_count = csv_service.export_relations(file_id)
+            from app.connectors.local_storage import local_storage_client
+            local_storage_client.save_bytes(
+                f"export/{task_id}/entities.csv", entity_bytes,
+            )
+            local_storage_client.save_bytes(
+                f"export/{task_id}/relations.csv", rel_bytes,
+            )
+            self._update_progress(task_id, {"organize": 100})
+            self._log(task_id, file_id, "organize", f"CSV 整理完成：实体 {entity_count} 条，关系 {rel_count} 条")
+
+            # 4) 入库中：整理为可入 Neo4j 数据并写入
+            self._update_stage(task_id, "import")
+            self._log(task_id, file_id, "import", "开始入库 Neo4j")
+            GraphImportService().import_by_template(file_id)
+            self._update_progress(task_id, {"import": 100})
+            self._log(task_id, file_id, "import", "Neo4j 入库完成")
+
+            # 5) 完成
+            self._update_stage(task_id, "extract_done")
+            self._log(task_id, file_id, "done", "抽取成功")
             self._finish(task_id, status="done", plan_id=plan_id)
             return self.get(task_id)
         except SmartAskError as exc:
-            self._fail(task_id, str(exc.detail))
+            self._fail(task_id, str(exc.detail), stage="extract_failed")
+            self._log(task_id, file_id, "extract_failed", f"抽取失败: {exc.detail}", level="error")
             raise
         except Exception as exc:  # noqa: BLE001
             logger.error("抽取任务失败: file_id=%s error=%s", file_id, exc)
-            self._fail(task_id, str(exc))
+            self._fail(task_id, str(exc), stage="extract_failed")
+            self._log(task_id, file_id, "extract_failed", f"抽取失败: {exc}", level="error")
             raise SmartAskError(detail=f"抽取任务失败: {exc}") from exc
 
     # ---------------- 停止 ----------------
@@ -451,6 +535,48 @@ class ProcessService:
             "stage": task.stage,
             "progress": task.progress or {},
         }
+
+    def list_logs(self, task_id: str) -> dict[str, Any]:
+        """查询任务日志列表（按时间升序）。返回 {"logs": [...]}。"""
+        from app.models.file_process_log import FileProcessLog
+
+        task_id = str(task_id or "").strip()
+        if not task_id:
+            raise InvalidParamsError("task_id 不能为空")
+        with SessionLocal() as db:
+            self._get_task(db, task_id)
+            rows = db.scalars(
+                select(FileProcessLog)
+                .where(FileProcessLog.task_id == task_id)
+                .order_by(FileProcessLog.create_at.asc()),
+            ).all()
+        return {
+            "logs": [
+                {
+                    "log_id": r.log_id,
+                    "task_id": r.task_id,
+                    "file_id": r.file_id,
+                    "stage": r.stage,
+                    "level": r.level,
+                    "message": r.message,
+                    "create_at": r.create_at,
+                }
+                for r in rows
+            ]
+        }
+
+    def get_export_file(self, task_id: str, filename: str) -> bytes:
+        """读取任务导出 CSV 文件内容（upload/export/{task_id}/{filename}）。"""
+        from app.connectors.local_storage import local_storage_client
+
+        task_id = str(task_id or "").strip()
+        filename = str(filename or "").strip()
+        if not task_id or not filename:
+            raise InvalidParamsError("task_id 与 filename 不能为空")
+        # 限制文件名，防目录穿越
+        if "/" in filename or "\\" in filename or filename not in ("entities.csv", "relations.csv"):
+            raise InvalidParamsError("非法文件名")
+        return local_storage_client.read_bytes(f"export/{task_id}/{filename}")
 
     # ---------------- 内部辅助 ----------------
 
@@ -579,13 +705,37 @@ class ProcessService:
             except SmartAskError as exc:
                 logger.warning("流水线下一任务启动失败: task_id=%s error=%s", next_task_id, exc.detail)
 
-    def _fail(self, task_id: str, error: str) -> None:
-        """任务失败：status=failed、error_msg、finished_at。"""
+    def _fail(self, task_id: str, error: str, stage: str | None = None) -> None:
+        """任务失败：status=failed、error_msg、stage（可选）、finished_at。"""
         with SessionLocal() as db:
             task = self._get_task(db, task_id)
             task.status = "failed"
             task.error_msg = error
+            if stage:
+                task.stage = stage
             task.finished_at = datetime.now()
+            db.commit()
+
+    def _log(
+        self,
+        task_id: str,
+        file_id: str | None,
+        stage: str | None,
+        message: str,
+        level: str = "info",
+    ) -> None:
+        """写任务日志（file_process_log）。"""
+        from app.models.file_process_log import FileProcessLog
+
+        with SessionLocal() as db:
+            db.add(FileProcessLog(
+                log_id=generate_id("log_"),
+                task_id=task_id,
+                file_id=file_id,
+                stage=stage,
+                level=level,
+                message=message,
+            ))
             db.commit()
 
     def _task_to_dict(self, task: FileProcessTask) -> dict[str, Any]:
