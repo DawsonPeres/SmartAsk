@@ -35,6 +35,7 @@
           <el-radio-button value="search">搜索模式</el-radio-button>
           <el-radio-button value="browse">知识库模式</el-radio-button>
           <el-radio-button value="preview">实例预览</el-radio-button>
+          <el-radio-button value="explore">图谱探索</el-radio-button>
         </el-radio-group>
       </div>
 
@@ -103,6 +104,63 @@
         </div>
       </div>
 
+      <!-- 图谱探索模式：多维度 Neo4j 展示 + 双击下钻 -->
+      <div v-if="mode === 'explore'" class="explore-panel">
+        <div class="explore-toolbar">
+          <el-radio-group v-model="exploreDim" size="small" @change="onExploreDimChange">
+            <el-radio-button value="link">schema链路</el-radio-button>
+            <el-radio-button value="entity">实体</el-radio-button>
+            <el-radio-button value="task">抽取任务</el-radio-button>
+          </el-radio-group>
+
+          <!-- 链路维度 -->
+          <template v-if="exploreDim === 'link'">
+            <el-select v-model="exploreLinkCode" filterable placeholder="选择 schema 链路" style="width: 180px" @change="loadExploreByLink">
+              <el-option v-for="l in exploreLinks" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
+            </el-select>
+          </template>
+
+          <!-- 实体维度：搜索 + 结果 -->
+          <template v-else-if="exploreDim === 'entity'">
+            <el-input v-model="exploreKeyword" placeholder="搜索实体名称" clearable style="width: 180px" @keyup.enter="searchExploreEntities" @clear="searchExploreEntities">
+              <template #prefix><el-icon><Search /></el-icon></template>
+            </el-input>
+            <el-select v-model="exploreEntityId" filterable placeholder="选择搜索结果实体" style="width: 200px" :loading="exploreSearching" @change="loadExploreByEntity">
+              <el-option v-for="n in exploreSearchResults" :key="n.id" :value="n.id" :label="`${n.name}（${n.type || '未知'}）`" />
+            </el-select>
+            <el-button size="small" type="primary" :icon="Search" @click="searchExploreEntities">搜索</el-button>
+          </template>
+
+          <!-- 任务维度 -->
+          <template v-else>
+            <el-select v-model="exploreTaskFileId" filterable placeholder="选择文件（抽取任务）" style="width: 200px" @change="loadExploreByTask">
+              <el-option v-for="f in exploreFiles" :key="f.file_id" :value="f.file_id" :label="f.file_name" />
+            </el-select>
+          </template>
+
+          <span v-if="exploreDimTitle" class="explore-title">{{ exploreDimTitle }}</span>
+          <div class="flex-1" />
+          <el-button size="small" :icon="Refresh" @click="reloadExplore">重置</el-button>
+        </div>
+
+        <div v-if="hasExploreGraph" class="graph-area">
+          <div class="legend">
+            <div class="legend-title">图例（按类型）</div>
+            <div v-for="item in exploreLegendItems" :key="item.tag" class="legend-item">
+              <span class="legend-dot" :style="{ background: item.color }"></span>
+              <span>{{ item.tag }}</span>
+            </div>
+            <div v-if="!exploreLegendItems.length" class="legend-item">
+              <span class="legend-dot" style="background: #409eff"></span>
+              <span>未知类型</span>
+            </div>
+          </div>
+          <div ref="exploreGraphRef" class="graph-container" v-loading="exploreLoading"></div>
+          <div class="explore-hint">双击图中实体节点可继续向下探索</div>
+        </div>
+        <EmptyState v-else-if="!exploreLoading && exploreDimLoaded" description="当前维度暂无图谱实例数据" />
+      </div>
+
       <!-- 图例 + 图容器 -->
       <div v-if="hasGraph" class="graph-area">
         <div class="legend">
@@ -168,11 +226,18 @@ import { Search, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { listKnowledge, listEntities, getEntity, getEntityGraph, searchEntities, getRelationPreviewStats, getRelationPreview } from '@/api/graph'
-import type { KnowledgeBaseItem, GraphEntityNode, TripleItem, EntityGraphData, RelationPreviewItem } from '@/types/graph'
+import {
+  listKnowledge, listEntities, getEntity, getEntityGraph, searchEntities, getRelationPreviewStats, getRelationPreview,
+  getNeo4jGraphByLink, searchNeo4jEntities, getNeo4jGraphByEntity, getNeo4jGraphByTask, expandNeo4jEntity,
+} from '@/api/graph'
+import { listLinks } from '@/api/schema'
+import { listFiles } from '@/api/file'
+import type { KnowledgeBaseItem, GraphEntityNode, TripleItem, EntityGraphData, RelationPreviewItem, Neo4jNode, Neo4jRel, Neo4jGraphData } from '@/types/graph'
 import type { EntityAttributeItem } from '@/types/extraction'
+import type { LinkResp } from '@/types/schema'
+import type { FileListResp } from '@/types/file'
 
-type Mode = 'search' | 'browse' | 'preview'
+type Mode = 'search' | 'browse' | 'preview' | 'explore'
 
 interface GraphNodeModel extends VisNode {
   tag?: string | null
@@ -210,6 +275,27 @@ const previewLegendItems = ref<{ tag: string; color: string }[]>([])
 const hasPreviewGraph = ref(false)
 const previewGraphRef = ref<HTMLDivElement | null>(null)
 let previewNetwork: Network | null = null
+
+/* ---------- 图谱探索状态（多维度 Neo4j） ---------- */
+const exploreDim = ref<'link' | 'entity' | 'task'>('link')
+const exploreDimLoaded = ref(false)
+const exploreDimTitle = ref('')
+const exploreLoading = ref(false)
+const exploreLinks = ref<LinkResp[]>([])
+const exploreFiles = ref<FileListResp[]>([])
+const exploreLinkCode = ref('')
+const exploreKeyword = ref('')
+const exploreEntityId = ref('')
+const exploreSearchResults = ref<Neo4jNode[]>([])
+const exploreSearching = ref(false)
+const exploreTaskFileId = ref('')
+const hasExploreGraph = ref(false)
+const exploreLegendItems = ref<{ tag: string; color: string }[]>([])
+const exploreGraphRef = ref<HTMLDivElement | null>(null)
+let exploreNetwork: Network | null = null
+// 增量合并缓存（当前已展示的节点/关系）
+const exploreNodesCache = ref<Neo4jNode[]>([])
+const exploreRelsCache = ref<Neo4jRel[]>([])
 
 const detailDrawer = reactive({ visible: false, title: '' })
 const detail = ref<GraphEntityNode | null>(null)
@@ -601,6 +687,214 @@ async function renderGraph(data: { nodes: GraphNodeModel[]; edges: VisEdge[] }, 
   }
 }
 
+/* ---------- 图谱探索（多维度 Neo4j） ---------- */
+
+async function loadExploreOptions() {
+  try {
+    const [linkRes, fileRes] = await Promise.all([listLinks(), listFiles({ page: 1, page_size: 100 })])
+    exploreLinks.value = linkRes.links || []
+    exploreFiles.value = fileRes.items || []
+  } catch { /* 已提示 */ }
+}
+
+function onExploreDimChange() {
+  clearExploreGraph()
+  exploreDimLoaded.value = false
+  exploreDimTitle.value = ''
+}
+
+async function reloadExplore() {
+  if (exploreDim.value === 'link') await loadExploreByLink(exploreLinkCode.value)
+  else if (exploreDim.value === 'entity') await loadExploreByEntity(exploreEntityId.value)
+  else await loadExploreByTask(exploreTaskFileId.value)
+}
+
+async function loadExploreByLink(linkCode?: string) {
+  if (!linkCode) return
+  exploreLoading.value = true
+  try {
+    const data = await getNeo4jGraphByLink(linkCode)
+    exploreDimTitle.value = `链路：${data.link_name || linkCode}`
+    applyExploreData(data, false)
+  } catch { /* 已提示 */ } finally {
+    exploreLoading.value = false
+    exploreDimLoaded.value = true
+  }
+}
+
+async function searchExploreEntities() {
+  const kw = exploreKeyword.value.trim()
+  if (!kw) {
+    ElMessage.warning('请输入实体关键词')
+    return
+  }
+  exploreSearching.value = true
+  try {
+    const res = await searchNeo4jEntities(kw, 20)
+    exploreSearchResults.value = res.items || []
+    if (!exploreSearchResults.value.length) {
+      ElMessage.info('未找到匹配实体')
+      clearExploreGraph()
+    }
+  } catch { /* 已提示 */ } finally {
+    exploreSearching.value = false
+  }
+}
+
+async function loadExploreByEntity(entityId?: string) {
+  if (!entityId) return
+  exploreLoading.value = true
+  try {
+    const data = await getNeo4jGraphByEntity(entityId, 1)
+    const node = exploreSearchResults.value.find((n) => n.id === entityId)
+    exploreDimTitle.value = `实体：${node ? node.name : entityId}`
+    applyExploreData(data, false)
+  } catch { /* 已提示 */ } finally {
+    exploreLoading.value = false
+    exploreDimLoaded.value = true
+  }
+}
+
+async function loadExploreByTask(fileId?: string) {
+  if (!fileId) return
+  exploreLoading.value = true
+  try {
+    const data = await getNeo4jGraphByTask(fileId)
+    exploreDimTitle.value = `抽取任务：${data.file_name || fileId}`
+    applyExploreData(data, false)
+  } catch { /* 已提示 */ } finally {
+    exploreLoading.value = false
+    exploreDimLoaded.value = true
+  }
+}
+
+/** 双击下钻：增量展开实体 1 跳邻域 */
+async function expandExploreEntity(entityId: string) {
+  exploreLoading.value = true
+  try {
+    const data = await expandNeo4jEntity(entityId)
+    applyExploreData(data, true)
+  } catch { /* 已提示 */ } finally {
+    exploreLoading.value = false
+  }
+}
+
+/** 将 Neo4j 图数据应用渲染；增量时合并到现有缓存 */
+function applyExploreData(data: Neo4jGraphData, incremental: boolean) {
+  const nodes = data.entities || []
+  const rels = data.relations || []
+  if (!incremental) {
+    exploreNodesCache.value = nodes
+    exploreRelsCache.value = rels
+  } else {
+    const nodeMap = new Map(exploreNodesCache.value.map((n) => [n.id, n]))
+    nodes.forEach((n) => nodeMap.set(n.id, n))
+    exploreNodesCache.value = [...nodeMap.values()]
+    const relKey = (r: Neo4jRel) => `${r.from}->${r.relation}->${r.to}`
+    const relMap = new Map(exploreRelsCache.value.map((r) => [relKey(r), r]))
+    rels.forEach((r) => relMap.set(relKey(r), r))
+    exploreRelsCache.value = [...relMap.values()]
+  }
+  if (!exploreNodesCache.value.length && !exploreRelsCache.value.length) {
+    clearExploreGraph()
+    return
+  }
+  renderExploreGraph(exploreNodesCache.value, exploreRelsCache.value)
+  if (incremental) {
+    exploreNetwork?.fit()
+  }
+}
+
+/** 渲染 Neo4j 拓扑图 */
+async function renderExploreGraph(nodes: Neo4jNode[], rels: Neo4jRel[]) {
+  // 先让容器渲染（v-if 基于 hasExploreGraph），再取 ref
+  hasExploreGraph.value = true
+  await nextTick()
+  const container = exploreGraphRef.value
+  if (!container) return
+  // 容器尚未布局时等待下一帧再初始化（vis-network 需要可见容器）
+  if (!container.clientWidth || !container.clientHeight) {
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  const visNodes: VisNode[] = nodes.map((n) => ({
+    id: n.id,
+    label: n.name,
+    shape: 'box' as const,
+    color: { background: colorForTag(n.type), border: '#fff', highlight: { background: '#f56c6c', border: '#f56c6c' } },
+    font: { color: '#fff', size: 13, face: 'Microsoft YaHei' },
+    widthConstraint: { maximum: 160 },
+    margin: { top: 8, bottom: 8, left: 10, right: 10 },
+    title: `${n.name}（${n.type || '未知'}）`,
+  }))
+  const visEdges: VisEdge[] = rels.map((r, i) => ({
+    id: 'ex' + i + '-' + r.id,
+    from: r.from,
+    to: r.to,
+    label: r.relation,
+    arrows: { to: { enabled: true, scaleFactor: 0.8 } },
+    color: { color: '#9ca6b5', highlight: '#f56c6c' },
+    font: { color: '#606266', size: 12, face: 'Microsoft YaHei', strokeWidth: 0, background: '#ffffff' },
+    smooth: { enabled: true, type: 'dynamic', roundness: 0.5 },
+    selfReferenceSize: 32,
+  }))
+  const tags = [...new Set(nodes.map((n) => n.type || '未知').filter(Boolean))]
+  exploreLegendItems.value = tags.map((t) => ({ tag: t, color: colorForTag(t) }))
+  try {
+    if (!exploreNetwork) {
+      const options: VisOptions = {
+        autoResize: true,
+        layout: { improvedLayout: true },
+        physics: {
+          stabilization: { iterations: 150 },
+          forceAtlas2Based: {
+            gravitationalConstant: -80,
+            centralGravity: 0.02,
+            springLength: 180,
+            springConstant: 0.08,
+            avoidOverlap: 1,
+          },
+        },
+        interaction: { hover: true, tooltipDelay: 150, dragNodes: true, dragView: true, zoomView: true },
+        nodes: { shape: 'box', font: { face: 'Microsoft YaHei' } },
+      }
+      exploreNetwork = new Network(container, { nodes: visNodes, edges: visEdges }, options)
+      exploreNetwork.on('doubleClick', (params) => {
+        if (params.nodes && params.nodes.length) {
+          const nodeId = String(params.nodes[0])
+          expandExploreEntity(nodeId)
+        }
+      })
+      exploreNetwork.on('dragEnd', () => exploreNetwork?.redraw())
+    } else {
+      exploreNetwork.setData({ nodes: visNodes, edges: visEdges })
+    }
+    exploreNetwork.fit()
+  } catch (err) {
+    console.error('[GraphView] explore 渲染失败:', err)
+    hasExploreGraph.value = false
+  }
+}
+
+function clearExploreGraph() {
+  hasExploreGraph.value = false
+  exploreLegendItems.value = []
+  exploreNodesCache.value = []
+  exploreRelsCache.value = []
+  exploreDimTitle.value = ''
+  if (exploreNetwork) {
+    try {
+      exploreNetwork.setData({ nodes: [], edges: [] })
+    } catch (e) { /* 忽略 */ }
+  }
+}
+
+function destroyExploreGraph() {
+  if (exploreNetwork) {
+    try { exploreNetwork.destroy() } catch (e) { /* 忽略 */ }
+    exploreNetwork = null
+  }
+}
+
 function clearGraph() {
   hasGraph.value = false
   legendItems.value = []
@@ -634,10 +928,17 @@ function onDrawerClosed() {
 watch(mode, (v) => {
   if (v === 'preview') onPreviewModeChange()
   else clearPreviewGraph()
+  if (v === 'explore') {
+    if (!exploreLinks.value.length || !exploreFiles.value.length) loadExploreOptions()
+    if (exploreDim.value === 'link' && exploreLinkCode.value) loadExploreByLink(exploreLinkCode.value)
+  } else {
+    clearExploreGraph()
+  }
 })
 
 onMounted(() => {
   loadKnowledge()
+  loadExploreOptions()
 })
 
 onUnmounted(() => {
@@ -650,6 +951,7 @@ onUnmounted(() => {
     network = null
   }
   destroyPreviewGraph()
+  destroyExploreGraph()
 })
 </script>
 
@@ -811,5 +1113,25 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+.explore-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.explore-title {
+  font-size: 13px;
+  color: #409eff;
+  font-weight: 500;
+}
+.explore-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
+}
+.flex-1 {
+  flex: 1;
 }
 </style>

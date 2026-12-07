@@ -61,3 +61,25 @@ export function getRelationPreviewStats(entityType?: string) {
 export function getRelationPreview(params: RelationPreviewParams) {
   return get<RelationPreviewResp>('/knowledge/relations/preview', params as Record<string, unknown>)
 }
+// ---- Neo4j 图谱查询（多维度展示 + 双击下钻） ----
+import type { Neo4jGraphData, Neo4jSearchResp } from '@/types/graph'
+
+export function getNeo4jGraphByLink(linkCode: string, limit = 200) {
+  return get<Neo4jGraphData>('/knowledge/graph/neo4j/by-link', { link_code: linkCode, limit })
+}
+
+export function searchNeo4jEntities(keyword: string, limit = 20) {
+  return get<Neo4jSearchResp>('/knowledge/graph/neo4j/search', { keyword, limit })
+}
+
+export function getNeo4jGraphByEntity(entityId: string, depth = 1, limit = 200) {
+  return get<Neo4jGraphData>('/knowledge/graph/neo4j/by-entity', { entity_id: entityId, depth, limit })
+}
+
+export function getNeo4jGraphByTask(fileId: string, limit = 200) {
+  return get<Neo4jGraphData>('/knowledge/graph/neo4j/by-task', { file_id: fileId, limit })
+}
+
+export function expandNeo4jEntity(entityId: string, limit = 200) {
+  return get<Neo4jGraphData>('/knowledge/graph/neo4j/expand', { entity_id: entityId, limit })
+}

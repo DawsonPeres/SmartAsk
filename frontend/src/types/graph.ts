@@ -143,3 +143,33 @@ export interface RelationPreviewResp {
   page: number
   page_size: number
 }
+
+/** Neo4j 图谱查询（多维度展示 + 双击下钻）类型 */
+
+export interface Neo4jNode {
+  id: string
+  name: string
+  labels: string[]
+  type?: string | null
+  props?: Record<string, unknown>
+}
+
+export interface Neo4jRel {
+  id: string
+  from: string
+  relation: string
+  to: string
+  source_doc_id?: string | null
+}
+
+export interface Neo4jGraphData {
+  entities: Neo4jNode[]
+  relations: Neo4jRel[]
+  link_name?: string | null
+  file_name?: string | null
+}
+
+export interface Neo4jSearchResp {
+  items: Neo4jNode[]
+  total: number
+}

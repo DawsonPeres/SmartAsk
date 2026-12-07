@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.routes import auth, chat_ws, conversation, csv_export, cut, directory, document, extraction, file, graph, intent, process, rule, schema_manage
+from app.api.routes import auth, chat_ws, conversation, csv_export, cut, directory, document, extraction, file, graph, intent, neo4j_graph, process, rule, schema_manage
 
 api_router: APIRouter = APIRouter()
 
@@ -19,6 +19,7 @@ api_router.include_router(document.router)
 api_router.include_router(cut.router)
 api_router.include_router(extraction.router)
 api_router.include_router(graph.router)
+api_router.include_router(neo4j_graph.router)
 api_router.include_router(schema_manage.router)
 api_router.include_router(csv_export.router)
 api_router.include_router(conversation.router)

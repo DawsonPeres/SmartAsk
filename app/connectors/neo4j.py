@@ -50,6 +50,23 @@ class Neo4jClient:
             logger.error("Neo4j 读操作失败: %s", exc)
             raise Neo4jError(f"Neo4j 读操作失败: {exc}") from exc
 
+    def execute_read_raw(self, cypher: str, params: dict[str, Any] | None = None) -> list[Any]:
+        """执行只读 Cypher 查询，返回原始 Record 列表（保留 Node/Relationship 对象）。
+
+        供图谱查询等需要节点标签/elementId/关系端点元数据的场景使用；
+        record["node"] 为 neo4j.graph.Node，record["rel"] 为 Relationship。
+        """
+        driver = self._get_driver()
+        try:
+            with driver.session(database=settings.neo4j_database) as session:
+                result = session.run(cypher, **(params or {}))
+                return list(result)
+        except Neo4jError:
+            raise
+        except Exception as exc:
+            logger.error("Neo4j 读操作失败（raw）: %s", exc)
+            raise Neo4jError(f"Neo4j 读操作失败: {exc}") from exc
+
     def execute_write(self, cypher: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """执行写 Cypher 查询，返回记录字典列表。
 
