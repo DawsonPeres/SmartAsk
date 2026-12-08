@@ -413,11 +413,11 @@ class ProcessService:
             csv_service = CsvService()
             entity_bytes, entity_count = csv_service.export_entities(file_id)
             rel_bytes, rel_count = csv_service.export_relations(file_id)
-            from app.connectors.local_storage import local_storage_client
-            local_storage_client.save_bytes(
+            from app.connectors.storage import storage_client
+            storage_client.save_bytes(
                 f"export/{task_id}/entities.csv", entity_bytes,
             )
-            local_storage_client.save_bytes(
+            storage_client.save_bytes(
                 f"export/{task_id}/relations.csv", rel_bytes,
             )
             self._update_progress(task_id, {"organize": 100})
@@ -596,7 +596,7 @@ class ProcessService:
 
     def get_export_file(self, task_id: str, filename: str) -> bytes:
         """读取任务导出 CSV 文件内容（upload/export/{task_id}/{filename}）。"""
-        from app.connectors.local_storage import local_storage_client
+        from app.connectors.storage import storage_client
 
         task_id = str(task_id or "").strip()
         filename = str(filename or "").strip()
@@ -605,7 +605,7 @@ class ProcessService:
         # 限制文件名，防目录穿越
         if "/" in filename or "\\" in filename or filename not in ("entities.csv", "relations.csv"):
             raise InvalidParamsError("非法文件名")
-        return local_storage_client.read_bytes(f"export/{task_id}/{filename}")
+        return storage_client.read_bytes(f"export/{task_id}/{filename}")
 
     # ---------------- 内部辅助 ----------------
 

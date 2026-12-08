@@ -2,18 +2,18 @@
   <div class="page-container">
     <PageHeader title="切分审核" />
 
-    <!-- 顶部工具栏：文件选择 + 操作按钮 -->
+    <!-- 顶部工具栏：任务选择 + 操作按钮 -->
     <div class="page-card toolbar flex-between mb-16">
       <el-select
-        v-model="docId"
+        v-model="selectedTaskId"
         filterable
         clearable
-        placeholder="请选择待审核文件"
-        style="width: 340px"
+        placeholder="请选择切分任务"
+        style="width: 380px"
         :loading="fileLoading"
-        @change="onDocChange"
+        @change="onTaskChange"
       >
-        <el-option v-for="f in files" :key="f.file_id" :value="f.file_id" :label="f.file_name" />
+        <el-option v-for="t in tasks" :key="t.task_id" :value="t.task_id" :label="`${t.task_name || t.file_name || t.file_id}`" />
       </el-select>
       <div class="toolbar-actions">
         <el-button :icon="Refresh" :loading="reSplitting" @click="reSplit">重新切分</el-button>
@@ -27,7 +27,10 @@
       <div class="page-card overview-panel">
         <div class="flex-between mb-16">
           <h3 class="panel-title">片段概览</h3>
-          <span class="text-secondary">{{ overview.length }} 个片段</span>
+          <div>
+            <el-button size="small" type="primary" :disabled="!docId" @click="openAddSegment">新增片段</el-button>
+            <span class="text-secondary ml-8">{{ overview.length }} 个片段</span>
+          </div>
         </div>
         <div v-loading="overviewLoading" class="overview-list">
           <EmptyState v-if="!docId" description="请先选择文件" :image-size="60" />
@@ -60,26 +63,22 @@
               <el-tag size="small" type="info">{{ segment.page ?? '未知' }}</el-tag>
             </el-form-item>
             <el-form-item label="片段内容">
-              <el-input v-model="form.content" type="textarea" :rows="10" placeholder="片段内容" />
+              <el-radio-group v-model="contentMode" size="small" class="mb-8">
+                <el-radio-button value="edit">编辑</el-radio-button>
+                <el-radio-button value="preview">MD 预览</el-radio-button>
+              </el-radio-group>
+              <el-input v-if="contentMode === 'edit'" v-model="form.content" type="textarea" :rows="10" placeholder="片段内容（支持 Markdown）" />
+              <div v-else class="md-preview" v-html="renderMd(form.content)" />
             </el-form-item>
             <el-form-item label="摘要">
               <el-input v-model="form.abstract" type="textarea" :rows="3" placeholder="片段摘要" />
-            </el-form-item>
-            <el-form-item label="关键词">
-              <el-select
-                v-model="form.keywords"
-                multiple
-                filterable
-                allow-create
-                placeholder="输入关键词后回车添加"
-                style="width: 100%"
-              />
             </el-form-item>
           </el-form>
 
           <div class="editor-actions">
             <el-button type="primary" :loading="saving" @click="saveSegment">保存修改</el-button>
             <el-button type="danger" plain :loading="deleting" @click="removeSegment">删除片段</el-button>
+            <el-button :loading="embedding" @click="embedCurrentSegment">存入 Milvus</el-button>
             <div class="flex-1" />
             <el-button type="success" :loading="approving" @click="approve(1)">审核通过</el-button>
             <el-button type="danger" :loading="approving" @click="approve(0)">审核驳回</el-button>
@@ -87,6 +86,22 @@
         </div>
       </div>
     </div>
+
+    <!-- 新增片段弹窗 -->
+    <el-dialog v-model="addVisible" title="新增片段" width="560px">
+      <el-form label-width="70px">
+        <el-form-item label="标题">
+          <el-input v-model="addForm.title" placeholder="片段标题（可选）" />
+        </el-form-item>
+        <el-form-item label="内容" required>
+          <el-input v-model="addForm.content" type="textarea" :rows="8" placeholder="片段内容（支持 Markdown）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="addVisible = false">取消</el-button>
+        <el-button type="primary" :loading="adding" @click="doAddSegment">添加</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 驳回原因弹窗 -->
     <el-dialog v-model="rejectVisible" title="审核驳回" width="480px">
@@ -103,10 +118,10 @@
 import { ref, reactive, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Plus } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { listFiles, getFile } from '@/api/file'
+import { listProcessTasks } from '@/api/process'
 import {
   getCutOverview,
   getCutSegment,
@@ -114,14 +129,17 @@ import {
   deleteCutSegment,
   reSplitSegments,
   approveCut,
+  addCutSegment,
+  embedCutSegment,
 } from '@/api/cut'
 import type { CutOverviewItem, CutSegmentResp } from '@/types/cut'
-import type { FileListResp } from '@/types/file'
+import type { ProcessTaskResp } from '@/types/process'
 
 const route = useRoute()
 
-const files = ref<FileListResp[]>([])
+const tasks = ref<ProcessTaskResp[]>([])
 const fileLoading = ref(false)
+const selectedTaskId = ref('')
 const docId = ref('')
 
 const overview = ref<CutOverviewItem[]>([])
@@ -134,50 +152,46 @@ const saving = ref(false)
 const deleting = ref(false)
 const reSplitting = ref(false)
 const approving = ref(false)
-const form = reactive<{ content: string; abstract: string; keywords: string[] }>({
+const embedding = ref(false)
+const contentMode = ref<'edit' | 'preview'>('edit')
+const form = reactive<{ content: string; abstract: string }>({
   content: '',
   abstract: '',
-  keywords: [],
+})
+
+const addVisible = ref(false)
+const adding = ref(false)
+const addForm = reactive<{ title: string; content: string }>({
+  title: '',
+  content: '',
 })
 
 const rejectVisible = ref(false)
 const rejectReason = ref('')
 
-/** keyword 兼容后端返回的 string[] 与 string 两种形态 */
-function toKeywordArray(value: string[] | string | null | undefined): string[] {
-  if (Array.isArray(value)) return value.filter(Boolean)
-  if (typeof value === 'string' && value.trim()) {
-    return value
-      .split(/[,，、;；\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-  }
-  return []
-}
-
 async function loadFiles() {
   fileLoading.value = true
   try {
-    const res = await listFiles({ page: 1, page_size: 100 })
-    files.value = res.items
-    // 支持从文件详情页跳转：query 携带 doc_id 时自动选中
+    // 加载切分任务（切分完成/待审核/已审核的文件）
+    const res = await listProcessTasks({ page: 1, page_size: 100, task_type: 'cut' })
+    tasks.value = (res.items || []).filter((t) => t.status === 'done' || t.status === 'imported' || t.status === 'rejected')
+    // 支持从处理任务页跳转：query 携带 doc_id 时自动选中对应任务
     const qid = typeof route.query.doc_id === 'string' ? route.query.doc_id : undefined
     if (qid) {
-      if (!files.value.some((f) => f.file_id === qid)) {
-        try {
-          const detail = await getFile(qid)
-          files.value = [detail, ...files.value]
-        } catch { /* 忽略：仍可手动选择 */ }
+      const match = tasks.value.find((t) => t.file_id === qid)
+      if (match) {
+        selectedTaskId.value = match.task_id
+        docId.value = qid
       }
-      docId.value = qid
     }
   } finally {
     fileLoading.value = false
   }
 }
 
-function onDocChange(id: string | null) {
-  docId.value = id ?? ''
+function onTaskChange(taskId: string | null) {
+  const task = tasks.value.find((t) => t.task_id === taskId)
+  docId.value = task ? (task.file_id || '') : ''
 }
 watch(docId, () => {
   activeSegmentId.value = ''
@@ -225,7 +239,6 @@ async function loadSegment(segmentsId: string) {
     segment.value = resp
     form.content = resp.segments_content ?? ''
     form.abstract = resp.abstract ?? ''
-    form.keywords = toKeywordArray(resp.keyword)
   } finally {
     segmentLoading.value = false
   }
@@ -238,10 +251,10 @@ async function saveSegment() {
     const resp = await updateCutSegment(docId.value, segment.value.segments_id, {
       content: form.content,
       abstract: form.abstract,
-      keywords: form.keywords,
     })
     segment.value = resp
-    form.keywords = toKeywordArray(resp.keyword)
+    form.content = resp.segments_content ?? ''
+    form.abstract = resp.abstract ?? ''
     ElMessage.success('片段已保存')
   } finally {
     saving.value = false
@@ -322,6 +335,68 @@ async function doApprove(audit: 0 | 1, reason: string) {
   }
 }
 
+/** 简易 Markdown 渲染（标题/加粗/列表/代码块/换行），避免引入额外依赖 */
+function renderMd(text: string): string {
+  if (!text) return ''
+  let html = String(text)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // 代码块
+  html = html.replace(/```([\s\S]*?)```/g, '<pre class="md-code">$1</pre>')
+  // 行内代码
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>')
+  // 标题
+  html = html.replace(/^### (.*)$/gm, '<h4>$1</h4>')
+  html = html.replace(/^## (.*)$/gm, '<h3>$1</h3>')
+  html = html.replace(/^# (.*)$/gm, '<h2>$1</h2>')
+  // 加粗
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  // 列表
+  html = html.replace(/^- (.*)$/gm, '<li>$1</li>')
+  // 换行
+  html = html.replace(/\n/g, '<br/>')
+  return html
+}
+
+function openAddSegment() {
+  if (!docId.value) {
+    ElMessage.warning('请先选择任务')
+    return
+  }
+  addForm.title = ''
+  addForm.content = ''
+  addVisible.value = true
+}
+
+async function doAddSegment() {
+  if (!addForm.content.trim()) {
+    ElMessage.warning('请输入片段内容')
+    return
+  }
+  adding.value = true
+  try {
+    await addCutSegment(docId.value, { content: addForm.content, title: addForm.title || null })
+    ElMessage.success('片段已添加')
+    addVisible.value = false
+    await loadOverview()
+  } finally {
+    adding.value = false
+  }
+}
+
+async function embedCurrentSegment() {
+  if (!docId.value || !activeSegmentId.value) {
+    ElMessage.warning('请先选择片段')
+    return
+  }
+  embedding.value = true
+  try {
+    await embedCutSegment(docId.value, activeSegmentId.value)
+    ElMessage.success('已写入 Milvus')
+  } finally {
+    embedding.value = false
+  }
+}
+
 onMounted(loadFiles)
 </script>
 
@@ -396,5 +471,42 @@ onMounted(loadFiles)
 }
 .flex-1 {
   flex: 1;
+}
+.md-preview {
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  padding: 12px;
+  min-height: 200px;
+  background: #fafbfc;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #303133;
+  overflow-y: auto;
+}
+.md-preview h2, .md-preview h3, .md-preview h4 {
+  margin: 8px 0 4px;
+}
+.md-preview .md-code {
+  background: #f0f0f0;
+  border-radius: 4px;
+  padding: 8px;
+  font-family: monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.md-preview code {
+  background: #f0f0f0;
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 12px;
+}
+.md-preview li {
+  margin-left: 16px;
+}
+.mb-8 {
+  margin-bottom: 8px;
+}
+.ml-8 {
+  margin-left: 8px;
 }
 </style>

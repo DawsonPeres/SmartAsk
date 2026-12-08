@@ -6,7 +6,7 @@ import logging
 import os
 from typing import Any
 
-from app.connectors.local_storage import local_storage_client
+from app.connectors.storage import storage_client
 from app.connectors.mineru import mineru_client
 from app.connectors.mysql import SessionLocal
 from app.connectors.redis import get_redis
@@ -44,7 +44,7 @@ class ParseService:
         record = self._get_file(file_id)
         object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or '')[1].lower()}"
         try:
-            local_path = local_storage_client.resolve_local_path(object_name)
+            local_path = storage_client.resolve_local_path(object_name)
             result: dict[str, Any] = mineru_client.parse_document(local_path)
         except SmartAskError:
             raise

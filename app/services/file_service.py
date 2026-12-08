@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import func, or_, select
 
-from app.connectors.local_storage import local_storage_client
+from app.connectors.storage import storage_client
 from app.connectors.mysql import SessionLocal
 from app.core.constants import FileStatus, FileType
 from app.core.exceptions import (
@@ -145,8 +145,8 @@ class FileService:
             db.commit()
 
         try:
-            local_storage_client.ensure_ready()
-            local_storage_client.save_bytes(object_name, data, content_type)
+            storage_client.ensure_ready()
+            storage_client.save_bytes(object_name, data, content_type)
         except SmartAskError as exc:
             with SessionLocal() as db:
                 record = db.get(FileInfo, file_id)
@@ -163,7 +163,7 @@ class FileService:
             record = db.get(FileInfo, file_id)
             if record is None:
                 raise FileNotFoundError(f"文件不存在: {file_id}")
-            record.file_url = local_storage_client.resolve_url(object_name)
+            record.file_url = storage_client.resolve_url(object_name)
             db.commit()
             return record
 
@@ -265,7 +265,7 @@ class FileService:
                 # best-effort 删除本地文件，失败仅记日志不阻断
                 try:
                     if record.file_path:
-                        local_storage_client.delete_file(record.file_path)
+                        storage_client.delete_file(record.file_path)
                 except SmartAskError as exc:
                     logger.warning(
                         "删除本地文件失败（忽略）: file_id=%s detail=%s",
@@ -280,7 +280,7 @@ class FileService:
         record = self.get(file_id)
         object_name = record.file_path or f"{record.file_id}{os.path.splitext(record.original_name or '')[1].lower()}"
         try:
-            return local_storage_client.read_bytes(object_name)
+            return storage_client.read_bytes(object_name)
         except SmartAskError as exc:
             raise SmartAskError(
                 ErrorCode.INTERNAL_ERROR,

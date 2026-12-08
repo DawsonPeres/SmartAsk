@@ -25,3 +25,11 @@ export function reSplitSegments(docId: string) {
 export function approveCut(docId: string, data: ReviewApproveReq) {
   return post<Record<string, unknown>>(`/knowledge/${docId}/cut/segments/review/approve`, data)
 }
+
+export function addCutSegment(docId: string, data: { content: string; title?: string | null }) {
+  return post<CutSegmentResp>(`/knowledge/${docId}/cut/segments`, data)
+}
+
+export function embedCutSegment(docId: string, segmentsId: string) {
+  return post<{ embedded: boolean; segment_id: string; file_id: string }>(`/knowledge/${docId}/cut/segments/${segmentsId}/embed`)
+}

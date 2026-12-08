@@ -30,6 +30,7 @@ class CutSegmentUpdateReq(BaseModel):
     content: str | None = Field(default=None, description="片段内容")
     abstract: str | None = Field(default=None, description="片段摘要")
     keywords: list[str] | None = Field(default=None, description="关键词列表")
+    title: str | None = Field(default=None, description="片段标题（新增片段时用）")
 
 
 class ReviewApproveReq(BaseModel):

@@ -112,6 +112,34 @@ def re_split_segments(
     return ApiResponse.ok(items)
 
 
+@router.post("/segments", response_model=ApiResponse[CutSegmentResp])
+def add_cut_segment(
+    doc_id: str,
+    req: CutSegmentUpdateReq,
+) -> ApiResponse[CutSegmentResp]:
+    """手动新增切分片段（写入暂存区，审核通过后随批量入库）。"""
+    data = CutService().add_segment(doc_id, content=req.content or "", title=req.title)
+    return ApiResponse.ok(
+        CutSegmentResp(
+            doc_id=data.get("doc_id", doc_id),
+            segments_id=data.get("segments_id", ""),
+            segments_content=data.get("segments_content", ""),
+            page=data.get("page"),
+            abstract=data.get("abstract"),
+            keyword=data.get("keyword"),
+        )
+    )
+
+
+@router.post("/segments/{segments_id}/embed", response_model=ApiResponse[dict])
+def embed_cut_segment(
+    doc_id: str,
+    segments_id: str,
+) -> ApiResponse[dict]:
+    """单条片段向量化并写入 Milvus（片段级入库操作）。"""
+    return ApiResponse.ok(CutService().embed_segment(doc_id, segments_id))
+
+
 @router.post("/segments/review/approve", response_model=ApiResponse[dict])
 def review_approve_cut(
     doc_id: str,

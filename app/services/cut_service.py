@@ -383,6 +383,62 @@ class CutService:
             db.commit()
             return {"deleted": True, "segment_id": segment_id}
 
+    def add_segment(self, file_id: str, content: str, title: str | None = None) -> dict[str, Any]:
+        """手动新增切分片段到暂存区（审核通过后随批量一起入库/Milvus）。"""
+        file_id = str(file_id or "").strip()
+        content = str(content or "").strip()
+        if not file_id:
+            raise InvalidParamsError("file_id 不能为空")
+        if not content:
+            raise InvalidParamsError("片段内容不能为空")
+        redis = get_redis()
+        if redis is None:
+            raise SmartAskError(ErrorCode.SLICE_NOT_FOUND, "Redis 不可用，无法新增片段")
+        key = _SPLIT_STAGING_KEY.format(file_id=file_id)
+        cached = redis.get(key)
+        data = []
+        if cached:
+            try:
+                data = json.loads(cached)
+            except (TypeError, ValueError):
+                data = []
+        new_slice = {
+            "slice_id": generate_id("slice_"),
+            "file_id": file_id,
+            "chunk_index": max([item.get("chunk_index", 0) for item in data] or [0]) + 1,
+            "chunk_content": content,
+            "page_number": None,
+            "summary": None,
+            "keywords": [],
+            "chunk_location": {"title": title or "", "category": "manual"},
+            "review_status": ReviewStatus.PENDING.value,
+        }
+        data.append(new_slice)
+        redis.setex(key, _SPLIT_STAGING_EXPIRE_SECONDS, json.dumps(data, ensure_ascii=False))
+        logger.info("[切分审核] 手动新增片段 %s 到文件 %s 暂存", new_slice["slice_id"], file_id)
+        return self._to_segment_dict(new_slice)
+
+    def embed_segment(self, file_id: str, segments_id: str) -> dict[str, Any]:
+        """单条片段向量化并写入 Milvus（片段级入 Milvus 操作）。"""
+        from app.connectors.milvus import milvus_client
+        from app.utils.embedding import embed_texts
+
+        seg = self.segments(file_id, segments_id)
+        content = str(seg.get("segments_content") or "")
+        if not content:
+            raise InvalidParamsError("片段内容为空，无法入库")
+        vectors = embed_texts([content])
+        payload = {
+            "file_id": file_id,
+            "chunk_index": 0,
+            "content": content[:500],
+            "title": (seg.get("chunk_location") or {}).get("title") if isinstance(seg.get("chunk_location"), dict) else None,
+        }
+        milvus_client.create_collection_if_missing()
+        milvus_client.insert_vectors([segments_id], vectors, [payload])
+        logger.info("[切分审核] 片段 %s 已写入 Milvus（文件 %s）", segments_id, file_id)
+        return {"embedded": True, "segment_id": segments_id, "file_id": file_id}
+
     def re_split(self, file_id: str) -> list[FileSlice]:
         """重新切分：删除既有切片并重新执行 split。"""
         with SessionLocal() as db:
@@ -443,13 +499,41 @@ class CutService:
             self._update_file_status(file_id, FileStatus.DONE, "切分审核通过")
             count = len(data)
             logger.info("[切分审核] 文件 %s 审核完成，共 %d 切片已入 Milvus", file_id, count)
+            self._update_cut_task_status(file_id, "imported", "切分审核通过，已入库")
             return {"approved": True, "file_id": file_id, "slice_count": count}
         # audit == 0：驳回
         if redis:
             redis.delete(_SPLIT_STAGING_KEY.format(file_id=file_id))
         self._update_file_status(file_id, FileStatus.FAILED, reason or "切分审核驳回")
         logger.info("[切分审核] 文件 %s 审核驳回: %s", file_id, reason)
+        self._update_cut_task_status(file_id, "rejected", reason or "切分审核驳回")
         return {"approved": False, "file_id": file_id, "reason": reason}
+
+    def _update_cut_task_status(self, file_id: str, status: str, message: str) -> None:
+        """更新该文件最新切分任务的状态（审核通过->imported，驳回->rejected）。
+
+        通过 file_process_task 按 file_id + task_type='cut' 查最新（未删除）任务。
+        """
+        try:
+            from app.models.file_process_task import FileProcessTask
+            with SessionLocal() as db:
+                task = db.scalar(
+                    select(FileProcessTask)
+                    .where(
+                        FileProcessTask.file_id == file_id,
+                        FileProcessTask.task_type == "cut",
+                        FileProcessTask.is_deleted == 0,
+                    )
+                    .order_by(FileProcessTask.create_at.desc()),
+                )
+                if task is not None:
+                    task.status = status
+                    task.stage = "import_done" if status == "imported" else "rejected"
+                    task.error_msg = message if status == "rejected" else None
+                    db.commit()
+                    logger.info("[切分审核] 任务 %s 状态更新为 %s", task.task_id, status)
+        except Exception as exc:  # noqa: BLE001 - 任务更新失败不影响审核主流程
+            logger.warning("更新切分任务状态失败: file_id=%s error=%s", file_id, exc)
 
     def _write_slices_to_milvus(self, file_id: str, data: list[dict[str, Any]]) -> None:
         """将切片向量化并写入 Milvus（审核通过后调用）。"""

@@ -131,6 +131,7 @@ const current = ref<ProcessTaskResp | null>(null)
 function statusLabel(s?: string | null): string {
   return {
     pending: '待处理', processing: '处理中', done: '完成', failed: '失败', stopped: '已停止',
+    pending_review: '待审核', imported: '已入库', rejected: '已驳回',
   }[s || ''] || s || '-'
 }
 
@@ -146,7 +147,8 @@ function stageLabel(s?: string | null): string {
   return {
     preprocess: '文件前处理', cut: '切分中', embed_upload: '入库中',
     extract: '抽取中', organize: '整理中', import: '入库中',
-    cut_done: '切分成功', cut_failed: '切分失败',
+    cut_done: '待审核', cut_failed: '切分失败',
+    import_done: '已入库', rejected: '已驳回',
     extract_done: '抽取成功', extract_failed: '抽取失败',
     done: '完成', failed: '失败', review: '审核',
   }[s || ''] || s || '-'

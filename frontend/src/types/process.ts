@@ -17,7 +17,7 @@ export interface ProcessTaskResp {
   split_rule?: string | null
   split_template?: string | null
   extract_template?: string | null
-  status: 'pending' | 'processing' | 'done' | 'failed' | 'stopped'
+  status: 'pending' | 'processing' | 'done' | 'failed' | 'stopped' | 'pending_review' | 'imported' | 'rejected'
   stage?: string | null
   progress?: Record<string, number>
   error_msg?: string | null

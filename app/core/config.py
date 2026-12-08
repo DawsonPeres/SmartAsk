@@ -39,6 +39,11 @@ class Settings(BaseSettings):
         default=str(PROJECT_ROOT / "upload"),
         description="本地文件存储目录（upload/，已 gitignore）",
     )
+    # 存储后端：local（本地 upload/）或 minio（MinIO 对象存储）；通过环境变量无痛切换
+    storage_backend: str = Field(
+        default="local",
+        description="存储后端 local-本地文件 minio-MinIO对象存储",
+    )
 
     def model_post_init(self, __context: object) -> None:
         """将相对 upload_dir 解析为基于项目根目录的绝对路径。"""

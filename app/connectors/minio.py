@@ -97,6 +97,39 @@ class MinioClient:
                 f"MinIO 上传字节失败: {exc}",
             ) from exc
 
+    def save_bytes(self, object_name: str, data: bytes, content_type: str | None = None) -> None:
+        """对齐 local_storage 接口：保存字节（内容类型可选）。"""
+        self.upload_bytes(object_name, data, content_type or "application/octet-stream")
+
+    def read_bytes(self, object_name: str) -> bytes:
+        """对齐 local_storage 接口：读取对象字节（下载到内存）。"""
+        client = self._get_client()
+        try:
+            resp = client.get_object(settings.minio_bucket, object_name)
+            try:
+                return resp.read()
+            finally:
+                resp.close()
+                resp.release_conn()
+        except Exception as exc:
+            logger.error("MinIO 读取对象失败: %s", exc)
+            raise SmartAskError(
+                MINIO_UNAVAILABLE_CODE,
+                f"MinIO 读取对象失败: {exc}",
+            ) from exc
+
+    def ensure_ready(self) -> None:
+        """对齐 local_storage 接口：确保 bucket 存在。"""
+        self.ensure_bucket()
+
+    def delete_file(self, object_name: str) -> None:
+        """对齐 local_storage 接口：删除对象。"""
+        self.delete_object(object_name)
+
+    def resolve_url(self, object_name: str, expires_seconds: int = 3600) -> str:
+        """对齐 local_storage 接口：生成可访问 URL（预签名）。"""
+        return self.get_presigned_url(object_name, expires_seconds=expires_seconds)
+
     def download_file(self, object_name: str, local_path: str) -> None:
         """从 MinIO 下载对象到本地文件。"""
         client = self._get_client()
