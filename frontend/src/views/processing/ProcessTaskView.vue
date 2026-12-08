@@ -15,6 +15,7 @@
             :type="'cut'"
             @stop="onStop"
             @goto="gotoReview"
+            @remove="onRemoveTask"
           />
         </el-tab-pane>
         <el-tab-pane label="抽取任务" name="extract">
@@ -24,6 +25,7 @@
             :type="'extract'"
             @stop="onStop"
             @goto="gotoReview"
+            @remove="onRemoveTask"
           />
         </el-tab-pane>
       </el-tabs>
@@ -63,9 +65,14 @@
             placeholder="选择要处理的文件"
             style="width: 100%"
             :loading="fileLoading"
+            @change="onFileChange"
           >
             <el-option v-for="f in files" :key="f.file_id" :value="f.file_id" :label="f.file_name" />
           </el-select>
+        </el-form-item>
+
+        <el-form-item label="任务名称" required>
+          <el-input v-model="startForm.task_name" placeholder="任务名称（默认文件名+时间戳）" />
         </el-form-item>
 
         <!-- 流水线步骤选择 -->
@@ -165,7 +172,7 @@ import TaskTable from './ProcessTaskTable.vue'
 import { listFiles, getFile } from '@/api/file'
 import { listLinks, getLinkDetail } from '@/api/schema'
 import { listTemplates } from '@/api/rule'
-import { startCutTask, startExtractTask, stopTask, listProcessTasks, createProcessPlan } from '@/api/process'
+import { startCutTask, startExtractTask, stopTask, listProcessTasks, createProcessPlan, deleteProcessTask } from '@/api/process'
 import type { ProcessTaskResp } from '@/types/process'
 import type { FileListResp } from '@/types/file'
 import type { LinkResp } from '@/types/schema'
@@ -188,6 +195,7 @@ const startForm = reactive<{
   mode: 'single' | 'plan'
   steps: ('cut' | 'extract')[]
   file_id: string
+  task_name: string
   split_rule: 'auto' | 'h1' | 'h2'
   split_template: string
   link_codes: string[]
@@ -197,6 +205,7 @@ const startForm = reactive<{
   mode: 'single',
   steps: [],
   file_id: '',
+  task_name: '',
   split_rule: 'auto',
   split_template: '',
   link_codes: [],
@@ -268,6 +277,7 @@ function openStartDialog() {
   startForm.mode = 'single'
   startForm.steps = []
   startForm.file_id = ''
+  startForm.task_name = ''
   startForm.split_rule = 'auto'
   startForm.split_template = ''
   startForm.link_codes = []
@@ -278,11 +288,31 @@ function openStartDialog() {
   if (qid) {
     startForm.file_id = qid
     if (!files.value.some((f) => f.file_id === qid)) {
-      getFile(qid).then((d) => { files.value = [d, ...files.value] }).catch(() => {})
+      getFile(qid).then((d) => {
+        files.value = [d, ...files.value]
+        fillDefaultTaskName(d.file_name)
+      }).catch(() => {})
+    } else {
+      const f = files.value.find((x) => x.file_id === qid)
+      if (f) fillDefaultTaskName(f.file_name)
     }
   }
   startDialog.title = '发起处理任务'
   startDialog.visible = true
+}
+
+/** 选择文件后自动填充默认任务名称：文件名_时间戳 */
+function onFileChange(fileId?: string) {
+  if (!fileId) return
+  const f = files.value.find((x) => x.file_id === fileId)
+  if (f) fillDefaultTaskName(f.file_name)
+}
+
+function fillDefaultTaskName(fileName: string) {
+  const ts = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${ts.getFullYear()}${pad(ts.getMonth() + 1)}${pad(ts.getDate())}_${pad(ts.getHours())}${pad(ts.getMinutes())}`
+  startForm.task_name = `${fileName}_${stamp}`
 }
 
 function onTaskTypeRadio() {
@@ -306,6 +336,10 @@ async function onLinkForExtract(linkCodes?: string[]) {
 async function submitStart() {
   if (!startForm.file_id) {
     ElMessage.warning('请选择文件')
+    return
+  }
+  if (!startForm.task_name.trim()) {
+    ElMessage.warning('请输入任务名称')
     return
   }
   if (startForm.mode === 'plan') {
@@ -342,36 +376,34 @@ async function submitStart() {
     if (startForm.mode === 'plan') {
       await createProcessPlan({
         file_id: startForm.file_id,
+        task_name: startForm.task_name,
         steps: startForm.steps,
         split_rule: startForm.split_rule,
         split_template: startForm.split_template || null,
         link_codes: startForm.link_codes.length ? startForm.link_codes : null,
         extract_template: startForm.extract_template || null,
       })
-      ElMessage.success('流水线已创建，按步骤依次执行')
-      startDialog.visible = false
-      page.value = 1
-      await loadTasks()
-      return
-    }
-    if (startForm.task_type === 'cut') {
+      ElMessage.success('流水线已创建，异步执行中')
+    } else if (startForm.task_type === 'cut') {
       await startCutTask({
         file_id: startForm.file_id,
+        task_name: startForm.task_name,
         split_rule: startForm.split_rule,
         split_template: startForm.split_template || null,
-        link_codes: startForm.link_codes.length ? startForm.link_codes : null,
       })
-      ElMessage.success('切分任务已发起')
+      ElMessage.success('切分任务已发起，异步执行中')
     } else {
       await startExtractTask({
         file_id: startForm.file_id,
+        task_name: startForm.task_name,
         link_codes: startForm.link_codes.length ? startForm.link_codes : null,
         extract_template: startForm.extract_template,
       })
-      ElMessage.success('抽取任务已发起')
+      ElMessage.success('抽取任务已发起，异步执行中')
     }
+    // 异步执行：立即关闭弹窗，回到任务列表页
     startDialog.visible = false
-    activeType.value = startForm.task_type
+    activeType.value = startForm.mode === 'plan' ? 'cut' : startForm.task_type
     page.value = 1
     await loadTasks()
   } catch { /* 已提示 */ } finally {
@@ -390,6 +422,21 @@ async function onStop(task: ProcessTaskResp) {
   try {
     await stopTask(task.task_id)
     ElMessage.success('任务已停止')
+    await loadTasks()
+  } catch { /* 已提示 */ }
+}
+
+async function onRemoveTask(task: ProcessTaskResp) {
+  try {
+    await ElMessageBox.confirm(`确认删除任务「${task.task_name || task.task_id}」吗？删除后不可恢复。`, '删除任务', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch { return }
+  try {
+    await deleteProcessTask(task.task_id)
+    ElMessage.success('任务已删除')
     await loadTasks()
   } catch { /* 已提示 */ }
 }

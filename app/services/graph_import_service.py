@@ -166,6 +166,7 @@ class GraphImportService:
 
     def import_by_template(self, file_id: str, template: dict[str, Any] | None = None) -> dict[str, Any]:
         """按预置模板导入：默认使用 DEFAULT_ENTITY_TEMPLATE / DEFAULT_RELATION_TEMPLATE。"""
+        logger.info("[图谱导入] 文件 %s 开始导入 Neo4j", file_id)
         entity_template: dict[str, str] = dict(template.get("entity_template") or DEFAULT_ENTITY_TEMPLATE)
         relation_template: dict[str, str] = dict(template.get("relation_template") or DEFAULT_RELATION_TEMPLATE)
         config: dict[str, Any] = {
@@ -173,7 +174,9 @@ class GraphImportService:
             "relation_mapping": relation_template,
             "concept_mapping": entity_template,
         }
-        return self.import_by_config(file_id, config)
+        result = self.import_by_config(file_id, config)
+        logger.info("[图谱导入] 文件 %s 导入完成：%s", file_id, result.get("message") or "OK")
+        return result
 
     # ===================== 校验 =====================
 

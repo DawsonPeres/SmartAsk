@@ -108,6 +108,7 @@ class LLMClient:
                     logger.warning("LLM 调用失败（第 %d/%d 次），%.1fs 后重试: %s",
                         attempt + 1, settings.llm_retry_max + 1, delay, exc,
                     )
+                    logger.warning(settings.llm_model, settings.llm_base_url, settings.llm_api_key)
                     time.sleep(delay)
         raise ModelUnavailableError(f"LLM 调用失败: {last_exc}") from last_exc
 

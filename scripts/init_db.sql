@@ -451,6 +451,7 @@ CREATE TABLE IF NOT EXISTS `extract_rule_item` (
 CREATE TABLE IF NOT EXISTS `file_process_task` (
     `task_id`         VARCHAR(64)  NOT NULL COMMENT '任务ID（字符串主键）',
     `task_type`       VARCHAR(16)  NOT NULL COMMENT '线类型 cut-切分线 extract-抽取线',
+    `task_name`       VARCHAR(255) DEFAULT NULL COMMENT '任务名称（默认文件名+时间戳）',
     `file_id`         VARCHAR(64)  NOT NULL COMMENT '关联文件ID',
     `plan_id`         VARCHAR(64)  DEFAULT NULL COMMENT '流水线计划ID（同一文件同批任务共享）',
     `seq`             INT          DEFAULT 1 COMMENT '流水线内序号',
@@ -493,6 +494,7 @@ CREATE TABLE IF NOT EXISTS `file_process_log` (
     `level`     VARCHAR(16)  NOT NULL DEFAULT 'info' COMMENT '级别 info/warning/error',
     `message`   TEXT         DEFAULT NULL COMMENT '日志内容',
     `create_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `is_deleted` INT         NOT NULL DEFAULT 0 COMMENT '逻辑删除标记 0-正常 1-已删除',
     PRIMARY KEY (`log_id`),
     KEY `idx_process_log_task` (`task_id`),
     KEY `idx_process_log_file` (`file_id`)

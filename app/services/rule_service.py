@@ -420,6 +420,55 @@ class RuleService:
             "skipped_count": total_skipped,
         }
 
+    # ---------------- 切分预览 ----------------
+
+    def split_preview(
+        self,
+        file_id: str,
+        split_rule: str = "auto",
+        regex: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """切分效果预览：解析文件 → 按标题种类/正则模拟切分 → 返回片段列表。
+
+        不落库、不触发 Milvus/向量化；供规则配置时调整正则/标题种类即时查看效果。
+        返回 {"segments": [{title, content_preview, length}], "total", "split_rule"}。
+        """
+        from app.services.cut_service import _split_markdown_by_headings, _split_markdown_by_regex
+        from app.services.parse_service import ParseService
+
+        file_id = str(file_id or "").strip()
+        if not file_id:
+            raise InvalidParamsError("file_id 不能为空")
+        split_rule = str(split_rule or "auto").strip() or "auto"
+        regex = str(regex or "").strip() or None
+        limit = min(max(int(limit or 50), 1), 200)
+
+        parsed = ParseService().parse_document(file_id)
+        markdown = parsed.get("markdown") or ""
+        if not markdown.strip():
+            raise InvalidParamsError("文档解析结果为空，无法预览切分")
+
+        if regex:
+            segments = _split_markdown_by_regex(markdown, regex)
+        else:
+            segments = _split_markdown_by_headings(markdown, split_rule)
+
+        result = []
+        for seg in segments[:limit]:
+            content = seg.get("content") or ""
+            result.append({
+                "title": seg.get("title") or "",
+                "content_preview": content[:100],
+                "length": len(content),
+            })
+        return {
+            "segments": result,
+            "total": len(segments),
+            "split_rule": split_rule,
+            "has_more": len(segments) > limit,
+        }
+
     # ---------------- 内部辅助 ----------------
 
     def _get_template(self, db: Any, code: str) -> ExtractRuleTemplate:

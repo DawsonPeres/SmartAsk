@@ -1,7 +1,12 @@
 <template>
   <el-table :data="rows" v-loading="loading" border>
-    <el-table-column prop="file_name" label="文件" min-width="160" show-overflow-tooltip>
+    <el-table-column prop="file_name" label="文件" min-width="140" show-overflow-tooltip>
       <template #default="{ row }">{{ row.file_name || row.file_id }}</template>
+    </el-table-column>
+    <el-table-column label="任务名称" min-width="160" show-overflow-tooltip>
+      <template #default="{ row }">
+        <span :title="row.task_name">{{ row.task_name || '-' }}</span>
+      </template>
     </el-table-column>
     <el-table-column label="类型" width="80" align="center">
       <template #default="{ row }">
@@ -46,11 +51,12 @@
         <span class="text-secondary error-text">{{ row.error_msg || '-' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="190" align="center" fixed="right">
+    <el-table-column label="操作" width="220" align="center" fixed="right">
       <template #default="{ row }">
         <el-button v-if="['pending', 'processing'].includes(row.status)" link type="warning" size="small" @click="$emit('stop', row)">停止</el-button>
         <el-button v-if="row.status === 'done'" link type="primary" size="small" @click="$emit('goto', row)">{{ type === 'cut' ? '切分审核' : '抽取审核' }}</el-button>
         <el-button link size="small" @click="viewDetail(row)">详情</el-button>
+        <el-button link type="danger" size="small" @click="$emit('remove', row)">删除</el-button>
       </template>
     </el-table-column>
     <template #empty><EmptyState description="暂无任务" /></template>
@@ -113,6 +119,7 @@ defineProps<{
 defineEmits<{
   stop: [task: ProcessTaskResp]
   goto: [task: ProcessTaskResp]
+  remove: [task: ProcessTaskResp]
 }>()
 
 const logs = ref<{ log_id: string; stage?: string | null; level: string; message?: string | null; create_at?: string | null }[]>([])

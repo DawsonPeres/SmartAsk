@@ -3,6 +3,7 @@
 export interface ProcessTaskResp {
   task_id: string
   task_type: 'cut' | 'extract'
+  task_name?: string | null
   file_id: string
   plan_id?: string | null
   seq?: number | null
@@ -28,6 +29,7 @@ export interface ProcessTaskResp {
 
 export interface ProcessPlanCreateReq {
   file_id: string
+  task_name?: string | null
   steps: ('cut' | 'extract')[]
   split_rule?: 'h1' | 'h2' | 'auto'
   split_template?: string | null
@@ -39,6 +41,7 @@ export interface ProcessPlanCreateReq {
 export interface ProcessTaskProgressResp {
   task_id: string
   task_type: 'cut' | 'extract'
+  task_name?: string | null
   file_id: string
   status: string
   stage?: string | null
@@ -47,6 +50,7 @@ export interface ProcessTaskProgressResp {
 
 export interface ProcessTaskStartCutReq {
   file_id: string
+  task_name?: string | null
   split_rule?: 'h1' | 'h2' | 'auto'
   split_template?: string | null
   link_code?: string | null
@@ -55,6 +59,7 @@ export interface ProcessTaskStartCutReq {
 
 export interface ProcessTaskStartExtractReq {
   file_id: string
+  task_name?: string | null
   link_code?: string | null
   link_codes?: string[] | null
   extract_template: string

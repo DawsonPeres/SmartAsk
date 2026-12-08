@@ -1,5 +1,5 @@
 /** 文件处理任务接口：/knowledge/process 系列 */
-import { get, post, download } from './http'
+import { get, post, del, download } from './http'
 import type { PageData } from '@/types/common'
 import type {
   ProcessPlanCreateReq,
@@ -48,4 +48,8 @@ export function getProcessTaskLogs(taskId: string) {
 
 export function downloadTaskFile(taskId: string, filename: string) {
   return get(`/knowledge/process/tasks/${taskId}/files/${filename}`)
+}
+
+export function deleteProcessTask(taskId: string) {
+  return del<{ deleted: boolean; task_id: string }>(`/knowledge/process/tasks/${taskId}`)
 }

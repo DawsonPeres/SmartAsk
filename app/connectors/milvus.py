@@ -77,6 +77,7 @@ class MilvusClient:
             ]
             client.insert(collection_name=settings.milvus_collection, data=data)
             client.flush(collection_name=settings.milvus_collection)
+            logger.info("[Milvus] 写入 %d 条向量到集合 %s", len(data), settings.milvus_collection)
         except Exception as exc:
             logger.error("Milvus 插入向量失败: %s", exc)
             raise MilvusError(f"Milvus 插入向量失败: {exc}") from exc

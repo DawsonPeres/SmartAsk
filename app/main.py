@@ -60,6 +60,33 @@ def create_app() -> FastAPI:
         """健康检查。"""
         return {"code": 0, "data": {"status": "ok"}, "message": "success"}
 
+    @app.get("/api/v1/config-check")
+    async def config_check() -> dict:
+        """配置生效检查（不返回密钥）：确认 .env 修改是否已加载生效。
+
+        修改 .env 后需重启后端进程才会生效。
+        """
+        return {
+            "code": 0,
+            "data": {
+                "app_port": settings.app_port,
+                "mysql_url_host": settings.mysql_url.split("@")[-1] if "@" in settings.mysql_url else settings.mysql_url,
+                "redis_url": settings.redis_url,
+                "neo4j_uri": settings.neo4j_uri,
+                "neo4j_database": settings.neo4j_database,
+                "milvus_uri": settings.milvus_uri,
+                "milvus_collection": settings.milvus_collection,
+                "llm_model": settings.llm_model,
+                "llm_base_url": settings.llm_base_url,
+                "embedding_model": settings.embedding_model,
+                "embedding_base_url": settings.embedding_base_url,
+                "mineru_base_url": settings.mineru_base_url,
+                "upload_dir": settings.upload_dir,
+                "note": "修改 .env 后需重启后端进程才会生效",
+            },
+            "message": "success",
+        }
+
     return app
 
 

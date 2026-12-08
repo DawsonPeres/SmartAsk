@@ -49,3 +49,9 @@ export function deleteRuleItem(itemId: number) {
 export function importRuleXlsx(xlsxPath: string, overwrite = true) {
   return post<RuleImportResp>('/knowledge/extract-rule/import-xlsx', { xlsx_path: xlsxPath, overwrite })
 }
+
+export function splitPreview(fileId: string, splitRule: string, regex?: string | null, limit = 50) {
+  return post<{ segments: { title: string; content_preview: string; length: number }[]; total: number; split_rule: string; has_more: boolean }>('/knowledge/extract-rule/split-preview', {
+    file_id: fileId, split_rule: splitRule, regex: regex || null, limit,
+  })
+}

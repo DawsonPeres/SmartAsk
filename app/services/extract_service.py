@@ -160,6 +160,7 @@ class ExtractService:
         Raises:
             SmartAskError: 解析内容为空 / 规则模板缺失且回退失败 / 抽取失败。
         """
+        logger.info("[抽取] 文件 %s 开始抽取（模板 %s）", file_id, template_code)
         self._get_file(file_id)
         if re_extract:
             self._clear_extraction(file_id)
@@ -210,6 +211,7 @@ class ExtractService:
         relations = self._redirect_relations(relations, merged)
 
         counts = self._persist_extraction(file_id, merged, relations, concepts)
+        logger.info("[抽取] 文件 %s 抽取完成：实体 %d、关系 %d、概念 %d", file_id, counts.get("entities", 0), counts.get("relations", 0), counts.get("concepts", 0))
         self._update_file_status(file_id, FileStatus.EXTRACTING, "抽取完成")
         return counts
 

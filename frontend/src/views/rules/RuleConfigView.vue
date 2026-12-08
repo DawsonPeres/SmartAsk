@@ -239,8 +239,28 @@
             <el-input v-model="itemForm.rule_text" type="textarea" :rows="2" placeholder="可选，按正则切分（如：^第\d+章）" />
           </el-form-item>
           <el-input v-model="itemForm.entity_type" type="hidden" />
+          <el-form-item label="切分预览">
+            <div class="split-preview-wrap">
+              <div class="preview-row">
+                <el-select v-model="previewFileId" filterable placeholder="选择要预览的文件" size="small" style="width: 220px">
+                  <el-option v-for="f in previewFiles" :key="f.file_id" :value="f.file_id" :label="f.file_name" />
+                </el-select>
+                <el-button size="small" type="primary" :loading="previewing" @click="doSplitPreview">预览切分</el-button>
+              </div>
+              <div v-if="previewSegments.length" class="preview-result">
+                <div class="preview-count">共 {{ previewTotal }} 个片段</div>
+                <div class="preview-list">
+                  <div v-for="(seg, i) in previewSegments" :key="i" class="preview-seg">
+                    <div class="seg-title">{{ seg.title || '（无标题）' }} <span class="seg-len">{{ seg.length }}字</span></div>
+                    <div class="seg-content">{{ seg.content_preview }}</div>
+                  </div>
+                </div>
+              </div>
+              <div v-else-if="previewed" class="preview-empty">未切分出片段，请调整正则或标题种类</div>
+            </div>
+          </el-form-item>
         </template>
-        <el-form-item label="规则内容" prop="rule_text">
+        <el-form-item v-if="selectedCategory === 'extract'" label="规则内容" prop="rule_text">
           <el-input
             v-model="itemForm.rule_text"
             type="textarea"
@@ -248,10 +268,10 @@
             :placeholder="itemForm.rule_type === 'regex' ? '请输入正则表达式，如：现象描述[:：]\\s*([^。；;]+)' : itemForm.rule_type === 'image' ? '请输入图片抽取说明（可选）' : '请输入抽取提示词规则，如：从『问题描述』中抽取故障现象，短语化输出'"
           />
         </el-form-item>
-        <el-form-item label="补充规则" prop="supplement_rule">
+        <el-form-item v-if="selectedCategory === 'extract'" label="补充规则" prop="supplement_rule">
           <el-input v-model="itemForm.supplement_rule" type="textarea" :rows="2" placeholder="请输入补充抽取规则（可选）" />
         </el-form-item>
-        <el-form-item label="示例文本" prop="sample_text">
+        <el-form-item v-if="selectedCategory === 'extract'" label="示例文本" prop="sample_text">
           <el-input v-model="itemForm.sample_text" type="textarea" :rows="3" placeholder="请输入示例文本（可选，用于 few-shot 对齐）" />
         </el-form-item>
         <el-form-item label="排序" prop="sort_order">
@@ -310,10 +330,13 @@ import {
   updateRuleItem,
   deleteRuleItem,
   importRuleXlsx,
+  splitPreview,
 } from '@/api/rule'
 import { listLinks, getLinkDetail, getSchema } from '@/api/schema'
+import { listFiles } from '@/api/file'
 import type { RuleTemplateResp, RuleItemResp, RuleTemplateDetail, RuleImportResp } from '@/types/rule'
 import type { LinkResp, EntityTypeResp } from '@/types/schema'
+import type { FileListResp } from '@/types/file'
 
 // ========== Schema 实体 / 链路（规则项选择） ==========
 const links = ref<LinkResp[]>([])
@@ -321,6 +344,43 @@ const linksLoading = ref(false)
 const schemaEntities = ref<EntityTypeResp[]>([])
 const schemaEntitiesLoading = ref(false)
 const schemaEntityAttrs = ref<string[]>([])
+
+/* ---------- 切分预览 ---------- */
+const previewFiles = ref<FileListResp[]>([])
+const previewFileId = ref('')
+const previewSegments = ref<{ title: string; content_preview: string; length: number }[]>([])
+const previewTotal = ref(0)
+const previewing = ref(false)
+const previewed = ref(false)
+
+async function loadPreviewFiles() {
+  try {
+    const res = await listFiles({ page: 1, page_size: 100 })
+    previewFiles.value = res.items || []
+  } catch { /* 已提示 */ }
+}
+
+async function doSplitPreview() {
+  if (!previewFileId.value) {
+    ElMessage.warning('请先选择要预览的文件')
+    return
+  }
+  previewing.value = true
+  previewed.value = false
+  try {
+    const res = await splitPreview(
+      previewFileId.value,
+      itemForm.attr_name || 'auto',
+      itemForm.rule_text || null,
+      30,
+    )
+    previewSegments.value = res.segments || []
+    previewTotal.value = res.total || 0
+    previewed.value = true
+  } catch { /* 已提示 */ } finally {
+    previewing.value = false
+  }
+}
 
 async function loadLinks() {
   linksLoading.value = true
@@ -613,8 +673,12 @@ function openCreateItem() {
   }
   resetItemForm('create')
   schemaEntityAttrs.value = []
+  previewSegments.value = []
+  previewed.value = false
+  previewFileId.value = ''
   loadLinks()
   loadSchemaEntities()
+  if (selectedCategory.value === 'cut') loadPreviewFiles()
   itemFormRef.value?.clearValidate?.()
   itemDialogVisible.value = true
 }
@@ -902,6 +966,57 @@ onMounted(() => {
 }
 .entity-count {
   margin-left: auto;
+  font-size: 12px;
+  color: #909399;
+}
+.split-preview-wrap {
+  width: 100%;
+}
+.preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preview-result {
+  margin-top: 8px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.preview-count {
+  font-size: 12px;
+  color: #409eff;
+  margin-bottom: 6px;
+}
+.preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.preview-seg {
+  border: 1px solid #f0f0f0;
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+.seg-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+}
+.seg-len {
+  font-size: 11px;
+  color: #909399;
+  font-weight: normal;
+}
+.seg-content {
+  font-size: 12px;
+  color: #606266;
+  margin-top: 2px;
+}
+.preview-empty {
+  margin-top: 8px;
   font-size: 12px;
   color: #909399;
 }

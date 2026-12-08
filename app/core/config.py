@@ -60,10 +60,15 @@ class Settings(BaseSettings):
     milvus_collection: str = Field(default="smartask_docs")
 
     # ===================== LLM =====================
-    llm_api_key: str = Field(default="sk-xxx")
-    llm_base_url: str = Field(default="http://192.168.1.53:9998/v1")
-    llm_model: str = Field(default="qwen3-32B")
+    llm_api_key: str = Field(default="sk-ANe8B17yIr7k6SlpppcsDbvjHDnK4d9e5e9eGr32O3IbZypY")
+    llm_base_url: str = Field(default="https://halocl.halosee.com/v1")
+    llm_model: str = Field(default="deepseek-v4-1-flash")
     llm_timeout_seconds: int = Field(default=180)
+
+    # ===================== Embedding（独立配置，缺省复用 LLM） =====================
+    embedding_model: str = Field(default="BAAI/bge-m3")
+    embedding_base_url: str = Field(default="http://127.0.0.1:7997")
+    embedding_api_key: str = Field(default="dummy")
 
     # ===================== MinerU =====================
     mineru_base_url: str = Field(default="http://10.73.61.45:24360")

@@ -10,6 +10,7 @@ class ProcessTaskStartCutReq(BaseModel):
     """发起切分任务请求。"""
 
     file_id: str = Field(description="文件ID（必填）")
+    task_name: str | None = Field(default=None, description="任务名称（默认文件名+时间戳）")
     split_rule: str = Field(default="auto", description="切分规则 h1/h2/auto")
     split_template: str | None = Field(default=None, description="切分规则模板编码（rule_category=cut）")
     link_code: str | None = Field(default=None, description="可选 schema 链路编码（兼容单值）")
@@ -20,6 +21,7 @@ class ProcessTaskStartExtractReq(BaseModel):
     """发起抽取任务请求。"""
 
     file_id: str = Field(description="文件ID（必填）")
+    task_name: str | None = Field(default=None, description="任务名称（默认文件名+时间戳）")
     link_code: str | None = Field(default=None, description="schema 链路编码（兼容单值）")
     link_codes: list[str] | None = Field(default=None, description="schema 链路编码列表（可多选，必填其一）")
     extract_template: str = Field(description="抽取规则模板编码（必填）")
@@ -29,6 +31,7 @@ class ProcessPlanCreateReq(BaseModel):
     """创建文件级流水线计划请求。"""
 
     file_id: str = Field(description="文件ID（必填）")
+    task_name: str | None = Field(default=None, description="任务名称（默认文件名+时间戳）")
     steps: list[str] = Field(description="任务类型序列，如 ['cut','extract']")
     split_rule: str = Field(default="auto", description="切分规则 h1/h2/auto")
     split_template: str | None = Field(default=None, description="切分规则模板编码（可选）")
@@ -42,6 +45,7 @@ class ProcessTaskResp(BaseModel):
 
     task_id: str = Field(description="任务ID")
     task_type: str = Field(description="线类型 cut-切分 extract-抽取")
+    task_name: str | None = Field(default=None, description="任务名称")
     file_id: str = Field(description="文件ID")
     file_name: str | None = Field(default=None, description="文件名")
     link_code: str | None = Field(default=None, description="链路编码（主链路）")

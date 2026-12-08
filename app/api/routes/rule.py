@@ -156,3 +156,21 @@ def import_rule_xlsx(
             skipped_count=result.get("skipped_count", 0),
         )
     )
+
+
+@router.post("/split-preview", response_model=ApiResponse[dict])
+def split_rule_preview(
+    file_id: Annotated[str, Body(embed=True)],
+    split_rule: Annotated[str, Body(embed=True)] = "auto",
+    regex: Annotated[str | None, Body(embed=True)] = None,
+    limit: Annotated[int, Body(embed=True)] = 50,
+) -> ApiResponse[dict]:
+    """切分效果预览：解析文件并按标题种类/正则模拟切分，返回片段列表。"""
+    return ApiResponse.ok(
+        _service().split_preview(
+            file_id=file_id,
+            split_rule=split_rule,
+            regex=regex,
+            limit=limit,
+        )
+    )

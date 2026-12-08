@@ -21,7 +21,7 @@ class CutSegmentResp(BaseModel):
     segments_content: str = Field(description="片段内容")
     page: int | None = Field(default=None, description="所在页码")
     abstract: str | None = Field(default=None, description="片段摘要")
-    keyword: str | None = Field(default=None, description="片段关键词")
+    keyword: list[str] | None = Field(default=None, description="片段关键词列表")
 
 
 class CutSegmentUpdateReq(BaseModel):

@@ -35,6 +35,11 @@ class FileProcessTask(Base, AuditEntity):
         index=True,
         comment="线类型 cut-切分线 extract-抽取线",
     )
+    task_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="任务名称（默认文件名+时间戳）",
+    )
     file_id: Mapped[str] = mapped_column(
         String(64),
         nullable=False,

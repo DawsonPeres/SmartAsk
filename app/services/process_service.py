@@ -52,16 +52,17 @@ class ProcessService:
         file_id: str,
         split_rule: str = "auto",
         split_template: str | None = None,
+        task_name: str | None = None,
         plan_id: str | None = None,
         seq: int = 1,
         next_task_id: str | None = None,
     ) -> dict[str, Any]:
-        """发起切分任务。
+        """发起切分任务（异步）。
 
         校验文件存在、切分规则合法；split_template 存在时校验为切分规则模板。
         切分不需要 schema 链路/实体维度，仅按切分模板（标题种类/正则）切分。
-        同文件已有进行中的切分任务时幂等返回。
-        流程：创建任务(processing) -> 文件前处理 -> 切分中 -> 入库中(Milvus) -> 完成。
+        创建任务后立即返回，后台线程执行流水线（文件前处理->切分->Milvus入库）。
+        任务名称默认 文件名+时间戳；同文件已有进行中任务时幂等返回。
         返回任务 dict。
         """
         file_id = str(file_id or "").strip()
@@ -71,6 +72,7 @@ class ProcessService:
         if split_rule not in _VALID_SPLIT_RULES:
             raise InvalidParamsError(f"切分规则只能为 {_VALID_SPLIT_RULES}")
         split_template = str(split_template or "").strip() or None
+        task_name = self._resolve_task_name(file_id, task_name)
 
         self._file_service.get(file_id)
         with SessionLocal() as db:
@@ -82,6 +84,7 @@ class ProcessService:
             task = FileProcessTask(
                 task_id=generate_id("task_"),
                 task_type="cut",
+                task_name=task_name,
                 file_id=file_id,
                 plan_id=plan_id,
                 seq=seq,
@@ -97,7 +100,12 @@ class ProcessService:
             db.commit()
             task_id = task.task_id
 
-        return self._run_cut(task_id, file_id, split_rule, split_template=split_template)
+        # 异步执行：后台线程运行流水线，立即返回
+        self._spawn_async(
+            task_id,
+            lambda: self._run_cut(task_id, file_id, split_rule, split_template=split_template),
+        )
+        return self.get(task_id)
 
     def start_extract(
         self,
@@ -105,15 +113,16 @@ class ProcessService:
         extract_template: str,
         link_code: str | None = None,
         link_codes: list[str] | None = None,
+        task_name: str | None = None,
         plan_id: str | None = None,
         seq: int = 1,
         next_task_id: str | None = None,
     ) -> dict[str, Any]:
-        """发起抽取任务。
+        """发起抽取任务（异步）。
 
         校验文件存在、链路（可多选）存在且启用、链路概念存在、抽取模板存在且启用；
-        同文件已有进行中的抽取任务时幂等返回。
-        流程：创建任务(processing) -> 解析+切分 -> 抽取落库 -> 待抽取审核。
+        创建任务后立即返回，后台线程执行流水线（抽取->整理CSV->入Neo4j）。
+        任务名称默认 文件名+时间戳；同文件已有进行中任务时幂等返回。
         返回任务 dict。
         """
         file_id = str(file_id or "").strip()
@@ -122,6 +131,7 @@ class ProcessService:
             raise InvalidParamsError("file_id 不能为空")
         if not extract_template:
             raise InvalidParamsError("抽取任务必须选择抽取规则模板")
+        task_name = self._resolve_task_name(file_id, task_name)
         # 归一化链路列表：link_codes 优先，回退单值 link_code
         codes: list[str] = []
         if link_codes:
@@ -164,6 +174,7 @@ class ProcessService:
             task = FileProcessTask(
                 task_id=generate_id("task_"),
                 task_type="extract",
+                task_name=task_name,
                 file_id=file_id,
                 plan_id=plan_id,
                 seq=seq,
@@ -182,7 +193,12 @@ class ProcessService:
             db.commit()
             task_id = task.task_id
 
-        return self._run_extract(task_id, file_id, extract_template)
+        # 异步执行：后台线程运行流水线，立即返回
+        self._spawn_async(
+            task_id,
+            lambda: self._run_extract(task_id, file_id, extract_template),
+        )
+        return self.get(task_id)
 
     # ---------------- 流水线计划 ----------------
 
@@ -301,26 +317,27 @@ class ProcessService:
         plan_id: str | None = None,
         split_template: str | None = None,
     ) -> dict[str, Any]:
-        """执行切分任务流水线：文件前处理 -> 切分中 -> 入库中(Milvus) -> 完成。
+        """执行切分任务流水线：文件前处理 -> 切分中 -> 待审核（不入 Milvus）。
 
-        进度阶段：preprocess / cut / embed_upload / done|failed。
-        每个切片生成向量写入 Milvus，同时切片落 MySQL file_slice。
+        进度阶段：preprocess / cut / cut_done（待审核）。
+        切分结果暂存（Redis + 供审核页读取），**审核通过后才写入 Milvus**。
         """
-        from app.connectors.milvus import milvus_client
-        from app.utils.embedding import embed_texts
-
+        logger.info("[切分任务 %s] 文件 %s 开始执行", task_id, file_id)
         try:
             # 1) 文件前处理：解析文档
+            logger.info("[切分任务 %s] 阶段: 文件前处理", task_id)
             self._log(task_id, file_id, "preprocess", "开始文件前处理（解析文档）")
             self._update_progress(task_id, {"preprocess": 60})
             parsed = self._parse_service.parse_document(file_id)
             markdown = (parsed.get("markdown") or "").strip()
             if not markdown:
                 raise SmartAskError(detail="文档解析结果为空")
+            logger.info("[切分任务 %s] 文件前处理完成，内容长度 %d", task_id, len(markdown))
             self._log(task_id, file_id, "preprocess", f"文件前处理完成，内容长度 {len(markdown)}")
             self._update_progress(task_id, {"preprocess": 100})
 
             # 2) 切分中：按模板切分
+            logger.info("[切分任务 %s] 阶段: 切分中（策略 %s，模板 %s）", task_id, split_rule, split_template or "手动")
             self._update_stage(task_id, "cut")
             self._log(task_id, file_id, "cut", f"开始切分（策略 {split_rule}，模板 {split_template or '手动'}）")
             slices = self._cut_service.split(
@@ -329,32 +346,13 @@ class ProcessService:
                 split_template=split_template,
             )
             self._update_progress(task_id, {"cut": 100})
+            logger.info("[切分任务 %s] 切分完成，共 %d 个切片，等待审核", task_id, len(slices))
             self._log(task_id, file_id, "cut", f"切分完成，共 {len(slices)} 个切片")
 
-            # 3) 入库中：向量化 + 写入 Milvus + 落 MySQL
-            self._update_stage(task_id, "embed_upload")
-            self._log(task_id, file_id, "embed_upload", "开始向量化与 Milvus 入库")
-            texts = [s.chunk_content or "" for s in slices]
-            vectors = embed_texts(texts) if texts else []
-            payloads = [
-                {
-                    "file_id": file_id,
-                    "chunk_index": s.chunk_index,
-                    "content": (s.chunk_content or "")[:500],
-                    "title": (s.chunk_location or {}).get("title") if isinstance(s.chunk_location, dict) else None,
-                }
-                for s in slices
-            ]
-            ids = [s.slice_id for s in slices]
-            if ids:
-                milvus_client.create_collection_if_missing()
-                milvus_client.insert_vectors(ids, vectors, payloads)
-                self._log(task_id, file_id, "embed_upload", f"Milvus 入库完成，{len(ids)} 条向量")
-            self._update_progress(task_id, {"embed_upload": 100})
-
-            # 4) 完成
+            # 3) 待审核：切分结果已暂存（Redis），等审核通过后入 Milvus
             self._update_stage(task_id, "cut_done")
-            self._log(task_id, file_id, "done", "切分成功")
+            logger.info("[切分任务 %s] 阶段: 待审核（切分结果已暂存，审核通过后入 Milvus）", task_id)
+            self._log(task_id, file_id, "done", "切分成功，等待审核")
             self._finish(task_id, status="done", plan_id=plan_id)
             return self.get(task_id)
         except SmartAskError as exc:
@@ -383,8 +381,10 @@ class ProcessService:
         from app.services.csv_service import CsvService
         from app.services.graph_import_service import GraphImportService
 
+        logger.info("[抽取任务 %s] 文件 %s 开始执行", task_id, file_id)
         try:
             # 1) 文件前处理：解析
+            logger.info("[抽取任务 %s] 阶段: 文件前处理", task_id)
             self._log(task_id, file_id, "preprocess", "开始文件前处理（解析文档）")
             self._update_progress(task_id, {"preprocess": 60})
             parsed = self._parse_service.parse_document(file_id)
@@ -395,6 +395,7 @@ class ProcessService:
             self._update_progress(task_id, {"preprocess": 100})
 
             # 2) 抽取中：按抽取模板抽取概念实体及属性
+            logger.info("[抽取任务 %s] 阶段: 抽取中（模板 %s）", task_id, extract_template)
             self._update_stage(task_id, "extract")
             self._log(task_id, file_id, "extract", f"开始抽取（模板 {extract_template}）")
             self._extract_service.extract_with_rules(
@@ -406,6 +407,7 @@ class ProcessService:
             self._log(task_id, file_id, "extract", "抽取完成")
 
             # 3) 整理中：生成 CSV（实体 + 关系）
+            logger.info("[抽取任务 %s] 阶段: 整理中（生成 CSV）", task_id)
             self._update_stage(task_id, "organize")
             self._log(task_id, file_id, "organize", "开始整理生成 CSV")
             csv_service = CsvService()
@@ -422,6 +424,7 @@ class ProcessService:
             self._log(task_id, file_id, "organize", f"CSV 整理完成：实体 {entity_count} 条，关系 {rel_count} 条")
 
             # 4) 入库中：整理为可入 Neo4j 数据并写入
+            logger.info("[抽取任务 %s] 阶段: 入库 Neo4j", task_id)
             self._update_stage(task_id, "import")
             self._log(task_id, file_id, "import", "开始入库 Neo4j")
             GraphImportService().import_by_template(file_id)
@@ -429,6 +432,7 @@ class ProcessService:
             self._log(task_id, file_id, "import", "Neo4j 入库完成")
 
             # 5) 完成
+            logger.info("[抽取任务 %s] 阶段: 抽取成功", task_id)
             self._update_stage(task_id, "extract_done")
             self._log(task_id, file_id, "done", "抽取成功")
             self._finish(task_id, status="done", plan_id=plan_id)
@@ -459,6 +463,28 @@ class ProcessService:
             db.commit()
             db.refresh(task)
         return self._task_to_dict(task)
+
+    def delete_task(self, task_id: str) -> dict[str, Any]:
+        """删除任务（逻辑删除 is_deleted=1）。"""
+        from app.models.file_process_log import FileProcessLog
+
+        task_id = str(task_id or "").strip()
+        if not task_id:
+            raise InvalidParamsError("task_id 不能为空")
+        with SessionLocal() as db:
+            task = self._get_task(db, task_id)
+            task.is_deleted = 1
+            if task.status in ("pending", "processing"):
+                task.status = "stopped"
+                task.stopped_at = datetime.now()
+            # 级联逻辑删除日志
+            logs = db.scalars(
+                select(FileProcessLog).where(FileProcessLog.task_id == task_id),
+            ).all()
+            for log in logs:
+                log.is_deleted = 1
+            db.commit()
+        return {"deleted": True, "task_id": task_id}
 
     # ---------------- 查询 ----------------
 
@@ -547,7 +573,10 @@ class ProcessService:
             self._get_task(db, task_id)
             rows = db.scalars(
                 select(FileProcessLog)
-                .where(FileProcessLog.task_id == task_id)
+                .where(
+                    FileProcessLog.task_id == task_id,
+                    FileProcessLog.is_deleted == 0,
+                )
                 .order_by(FileProcessLog.create_at.asc()),
             ).all()
         return {
@@ -705,6 +734,31 @@ class ProcessService:
             except SmartAskError as exc:
                 logger.warning("流水线下一任务启动失败: task_id=%s error=%s", next_task_id, exc.detail)
 
+    def _resolve_task_name(self, file_id: str, task_name: str | None) -> str:
+        """解析任务名称：传入则用传入值，否则默认 文件名_YYYYMMDD_HHMM。"""
+        name = str(task_name or "").strip()
+        if name:
+            return name
+        # 默认：文件名 + 时间戳
+        with SessionLocal() as db:
+            file = db.get(FileInfo, file_id)
+        base = file.original_name if file and file.original_name else file_id
+        ts = datetime.now().strftime("%Y%m%d_%H%M")
+        return f"{base}_{ts}"
+
+    def _spawn_async(self, task_id: str, fn: Any) -> None:
+        """在后台线程执行任务流水线（daemon 线程，不阻塞请求返回）。"""
+        import threading
+
+        def _run() -> None:
+            try:
+                fn()
+            except Exception as exc:  # noqa: BLE001 - 流水线内部已处理异常并更新任务状态
+                logger.error("任务后台执行异常: task_id=%s error=%s", task_id, exc)
+
+        t = threading.Thread(target=_run, name=f"process-task-{task_id}", daemon=True)
+        t.start()
+
     def _fail(self, task_id: str, error: str, stage: str | None = None) -> None:
         """任务失败：status=failed、error_msg、stage（可选）、finished_at。"""
         with SessionLocal() as db:
@@ -743,6 +797,7 @@ class ProcessService:
         return {
             "task_id": task.task_id,
             "task_type": task.task_type,
+            "task_name": task.task_name,
             "file_id": task.file_id,
             "plan_id": task.plan_id,
             "seq": task.seq,

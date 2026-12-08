@@ -38,14 +38,13 @@ def _service() -> ProcessService:
 def start_cut_task(
     req: ProcessTaskStartCutReq,
 ) -> ApiResponse[ProcessTaskResp]:
-    """发起切分任务（选切分规则 h1/h2/auto）。"""
+    """发起切分任务（选切分规则 h1/h2/auto 或切分规则模板）。"""
     return ApiResponse.ok(
         _service().start_cut(
             file_id=req.file_id,
+            task_name=req.task_name,
             split_rule=req.split_rule,
             split_template=req.split_template,
-            link_code=req.link_code,
-            link_codes=req.link_codes,
         )
     )
 
@@ -58,6 +57,7 @@ def start_extract_task(
     return ApiResponse.ok(
         _service().start_extract(
             file_id=req.file_id,
+            task_name=req.task_name,
             link_code=req.link_code,
             link_codes=req.link_codes,
             extract_template=req.extract_template,
@@ -73,6 +73,7 @@ def create_plan(
     return ApiResponse.ok(
         _service().start_plan(
             file_id=req.file_id,
+            task_name=req.task_name,
             steps=req.steps,
             split_rule=req.split_rule,
             split_template=req.split_template,
@@ -89,6 +90,14 @@ def stop_task(
 ) -> ApiResponse[ProcessTaskResp]:
     """停止任务（中止后续阶段流转）。"""
     return ApiResponse.ok(_service().stop(task_id))
+
+
+@router.delete("/tasks/{task_id}", response_model=ApiResponse[dict])
+def delete_task(
+    task_id: str,
+) -> ApiResponse[dict]:
+    """删除任务（逻辑删除，级联删除日志）。"""
+    return ApiResponse.ok(_service().delete_task(task_id))
 
 
 @router.get("/tasks", response_model=ApiResponse[PageData[ProcessTaskResp]])

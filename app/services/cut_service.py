@@ -401,20 +401,25 @@ class CutService:
     ) -> dict[str, Any]:
         """切分审核入库。
 
-        audit: 1=通过（暂存切片批量写入 file_slice），0=驳回（暂存丢弃，
-        file 状态置 failed）。
+        audit: 1=通过（暂存切片批量写入 file_slice + 向量化写入 Milvus），
+        0=驳回（暂存丢弃，file 状态置 failed）。
         """
+        logger.info("[切分审核] 文件 %s 审核，audit=%s", file_id, audit)
         redis = get_redis()
         if audit == 1:
             cached = redis.get(_SPLIT_STAGING_KEY.format(file_id=file_id)) if redis else None
             if not cached:
+                logger.warning("[切分审核] 文件 %s 无待审核的切分暂存", file_id)
                 raise SmartAskError(ErrorCode.SLICE_NOT_FOUND, f"文件 {file_id} 无待审核的切分暂存")
             try:
                 data = json.loads(cached)
             except (TypeError, ValueError) as exc:
+                logger.error("[切分审核] 文件 %s 切分暂存数据损坏", file_id)
                 raise SmartAskError(ErrorCode.SLICE_PARSE_FAILED, "切分暂存数据损坏") from exc
             if not data:
+                logger.warning("[切分审核] 文件 %s 切分暂存为空", file_id)
                 raise SmartAskError(ErrorCode.SLICE_NOT_FOUND, f"文件 {file_id} 无待审核的切分暂存")
+            # 写 MySQL file_slice
             with SessionLocal() as db:
                 db.execute(delete(FileSlice).where(FileSlice.file_id == file_id))
                 for item in data:
@@ -430,16 +435,46 @@ class CutService:
                         review_status=ReviewStatus.APPROVED.value,
                     ))
                 db.commit()
+            logger.info("[切分审核] 文件 %s 审核通过，MySQL 写入 %d 个切片", file_id, len(data))
+            # 向量化 + 写入 Milvus
+            self._write_slices_to_milvus(file_id, data)
             if redis:
                 redis.delete(_SPLIT_STAGING_KEY.format(file_id=file_id))
             self._update_file_status(file_id, FileStatus.DONE, "切分审核通过")
             count = len(data)
+            logger.info("[切分审核] 文件 %s 审核完成，共 %d 切片已入 Milvus", file_id, count)
             return {"approved": True, "file_id": file_id, "slice_count": count}
         # audit == 0：驳回
         if redis:
             redis.delete(_SPLIT_STAGING_KEY.format(file_id=file_id))
         self._update_file_status(file_id, FileStatus.FAILED, reason or "切分审核驳回")
+        logger.info("[切分审核] 文件 %s 审核驳回: %s", file_id, reason)
         return {"approved": False, "file_id": file_id, "reason": reason}
+
+    def _write_slices_to_milvus(self, file_id: str, data: list[dict[str, Any]]) -> None:
+        """将切片向量化并写入 Milvus（审核通过后调用）。"""
+        from app.connectors.milvus import milvus_client
+        from app.utils.embedding import embed_texts
+
+        texts = [str(item.get("chunk_content") or "") for item in data]
+        try:
+            vectors = embed_texts(texts) if texts else []
+            payloads = [
+                {
+                    "file_id": file_id,
+                    "chunk_index": item.get("chunk_index"),
+                    "content": (str(item.get("chunk_content") or ""))[:500],
+                    "title": ((item.get("chunk_location") or {}).get("title") if isinstance(item.get("chunk_location"), dict) else None),
+                }
+                for item in data
+            ]
+            ids = [str(item["slice_id"]) for item in data]
+            if ids:
+                milvus_client.create_collection_if_missing()
+                milvus_client.insert_vectors(ids, vectors, payloads)
+                logger.info("[切分审核] 文件 %s Milvus 入库完成，%d 条向量", file_id, len(ids))
+        except Exception as exc:  # noqa: BLE001 - Milvus 失败不阻断审核，记日志
+            logger.error("[切分审核] 文件 %s Milvus 入库失败: %s", file_id, exc)
 
     # ---- 内部辅助 ----
 

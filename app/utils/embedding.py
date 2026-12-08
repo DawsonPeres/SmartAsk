@@ -19,8 +19,8 @@ def _embed_query_sync(text: str) -> list[float]:
     try:
         from openai import OpenAI  # 延迟导入：openai 为可选依赖
 
-        client: OpenAI = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
-        resp = client.embeddings.create(model=settings.llm_model, input=[text])
+        client: OpenAI = OpenAI(api_key=settings.embedding_api_key, base_url=settings.embedding_base_url)
+        resp = client.embeddings.create(model=settings.embedding_model, input=[text])
         data: Any = resp.data[0]
         return list(data.embedding)
     except Exception as exc:  # noqa: BLE001 - 任何失败都走零向量降级
@@ -44,6 +44,7 @@ def embed_texts(texts: list[str], dim: int = DEFAULT_DIM) -> list[list[float]]:
             logger.warning("文本向量化失败，返回零向量: %s", exc)
             vector = [0.0] * dim
         vectors.append(vector)
+    logger.info("[Embedding] 向量化完成 %d 条文本，维度 %d，模型 %s", len(vectors), dim, settings.embedding_model)
     return vectors
 
 

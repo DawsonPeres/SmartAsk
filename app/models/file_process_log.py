@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, Text
+from sqlalchemy import DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.connectors.mysql import Base
@@ -57,4 +57,11 @@ class FileProcessLog(Base):
         nullable=False,
         server_default="CURRENT_TIMESTAMP",
         comment="创建时间",
+    )
+    is_deleted: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="逻辑删除标记 0-正常 1-已删除",
     )
