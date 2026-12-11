@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from app.connectors.llm import llm_client
 from app.connectors.mysql import SessionLocal
 from app.connectors.redis import get_redis
-from app.core.constants import FileStatus, ReviewStatus
+from app.core.constants import ReviewStatus
 from app.core.exceptions import (
     ErrorCode,
     FileNotFoundError,
@@ -243,8 +243,7 @@ class CutService:
             except Exception as exc:  # noqa: BLE001 - 缓存失败不影响主流程
                 logger.warning("切分结果暂存失败（忽略）: %s", exc)
 
-        # 更新文件状态
-        self._update_file_status(file_id, FileStatus.SLICING)
+        # 切分不修改文件状态（文件状态与切分审核解耦，审核结果体现在任务状态）
         return self._build_orm_slices(slices)
 
     def overview(self, file_id: str) -> list[dict[str, Any]]:
@@ -344,6 +343,9 @@ class CutService:
             row = db.get(FileSlice, segments_id)
             if row is None:
                 raise SmartAskError(ErrorCode.SLICE_NOT_FOUND, f"切片不存在: {segments_id}")
+            # 已入库（审核通过）的片段只读，不可修改（可删除）
+            if row.review_status == ReviewStatus.APPROVED.value:
+                raise InvalidParamsError("已入库片段不可修改，可删除后重新入库")
             if content is not None:
                 row.chunk_content = content
             if abstract is not None:
@@ -381,6 +383,13 @@ class CutService:
                 raise SmartAskError(ErrorCode.SLICE_NOT_FOUND, f"切片不存在: {segment_id}")
             db.delete(row)
             db.commit()
+            # 已入库片段删除时同步删除 Milvus 向量（best-effort）
+            try:
+                from app.connectors.milvus import milvus_client
+                milvus_client.delete_by_ids([segment_id])
+                logger.info("[切分审核] 删除片段 %s 并同步删除 Milvus 向量", segment_id)
+            except Exception as exc:  # noqa: BLE001 - Milvus 删除失败不阻断
+                logger.warning("删除 Milvus 向量失败（忽略）: %s", exc)
             return {"deleted": True, "segment_id": segment_id}
 
     def add_segment(self, file_id: str, content: str, title: str | None = None) -> dict[str, Any]:
@@ -496,7 +505,6 @@ class CutService:
             self._write_slices_to_milvus(file_id, data)
             if redis:
                 redis.delete(_SPLIT_STAGING_KEY.format(file_id=file_id))
-            self._update_file_status(file_id, FileStatus.DONE, "切分审核通过")
             count = len(data)
             logger.info("[切分审核] 文件 %s 审核完成，共 %d 切片已入 Milvus", file_id, count)
             self._update_cut_task_status(file_id, "imported", "切分审核通过，已入库")
@@ -504,7 +512,6 @@ class CutService:
         # audit == 0：驳回
         if redis:
             redis.delete(_SPLIT_STAGING_KEY.format(file_id=file_id))
-        self._update_file_status(file_id, FileStatus.FAILED, reason or "切分审核驳回")
         logger.info("[切分审核] 文件 %s 审核驳回: %s", file_id, reason)
         self._update_cut_task_status(file_id, "rejected", reason or "切分审核驳回")
         return {"approved": False, "file_id": file_id, "reason": reason}
@@ -569,22 +576,6 @@ class CutService:
             if record is None or record.is_deleted == 1:
                 raise FileNotFoundError(f"文件不存在: {file_id}")
             return record
-
-    def _update_file_status(
-        self,
-        file_id: str,
-        status: FileStatus,
-        reason: str | None = None,
-    ) -> None:
-        """更新文件状态。"""
-        with SessionLocal() as db:
-            record = db.get(FileInfo, file_id)
-            if record is None:
-                return
-            record.status = status.value
-            if reason is not None:
-                record.reason = reason
-            db.commit()
 
     def _summarize(self, content: str, title: str) -> tuple[str | None, list[str]]:
         """调用 LLM 生成切片摘要与关键词；LLM 失败时降级返回 None/[]。"""
