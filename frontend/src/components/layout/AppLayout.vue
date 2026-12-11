@@ -29,7 +29,7 @@ const appStore = useAppStore()
 .app-aside {
   width: 220px;
   transition: width 0.2s;
-  background: #1d2b3a;
+  background: #17181c;
   flex-shrink: 0;
 }
 .app-aside.collapsed {

@@ -31,8 +31,8 @@ const pageTitle = computed(() => (route.meta.title as string) || 'SmartAsk')
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
-  background: #fff;
-  border-bottom: 1px solid #e4e7ed;
+  background: var(--dsh-surface);
+  border-bottom: 1px solid var(--dsh-hairline);
 }
 .header-left {
   display: flex;
@@ -41,10 +41,10 @@ const pageTitle = computed(() => (route.meta.title as string) || 'SmartAsk')
 }
 .collapse-btn {
   cursor: pointer;
-  color: #606266;
+  color: var(--dsh-ink-muted);
 }
 .collapse-btn:hover {
-  color: #409eff;
+  color: var(--dsh-primary);
 }
 .header-title {
   font-size: 16px;

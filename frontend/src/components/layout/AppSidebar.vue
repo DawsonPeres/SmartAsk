@@ -2,14 +2,14 @@
   <el-menu
     :default-active="activeMenu"
     :collapse="appStore.sidebarCollapsed"
-    background-color="#1d2b3a"
-    text-color="#a7b3c2"
-    active-text-color="#ffffff"
+    :background-color="sidebarBg"
+    :text-color="sidebarText"
+    :active-text-color="sidebarActiveText"
     router
     class="app-sidebar"
   >
     <div class="sidebar-logo">
-      <el-icon :size="26" color="#409eff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6h7M6 8.5v7M18 8.5v7M8.5 18h7"/></svg></el-icon>
+      <el-icon :size="26" :color="logoColor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6h7M6 8.5v7M18 8.5v7M8.5 18h7"/></svg></el-icon>
       <span v-show="!appStore.sidebarCollapsed" class="logo-text">SmartAsk</span>
     </div>
     <el-menu-item index="/dashboard">
@@ -65,6 +65,12 @@ import {
 
 const route = useRoute()
 const appStore = useAppStore()
+
+// DESIGN 深色侧边栏 token
+const sidebarBg = '#17181c'
+const sidebarText = '#858585'
+const sidebarActiveText = '#ffffff'
+const logoColor = '#4176e6'
 
 // 高亮当前一级菜单：/files/xxx → /files
 const activeMenu = computed(() => {
