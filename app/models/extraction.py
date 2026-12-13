@@ -42,6 +42,11 @@ class FileExtractionEntity(Base):
         nullable=True,
         comment="实体标签",
     )
+    disambiguation: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="实体消歧项（继承自任务）",
+    )
     synonyms: Mapped[dict | None] = mapped_column(
         JSON,
         nullable=True,
@@ -66,6 +71,18 @@ class FileExtractionEntity(Base):
         Text,
         nullable=True,
         comment="片段/证据文本",
+    )
+    conflict_status: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        default="none",
+        server_default="none",
+        comment="冲突状态 none/conflict/merged/deleted",
+    )
+    conflict_with: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="冲突的已有实体名",
     )
     review_status: Mapped[ReviewStatus] = mapped_column(
         String(32),

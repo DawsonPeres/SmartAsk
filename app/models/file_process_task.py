@@ -40,6 +40,11 @@ class FileProcessTask(Base, AuditEntity):
         nullable=True,
         comment="任务名称（默认文件名+时间戳）",
     )
+    disambiguation: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="消歧项（抽取任务创建时必填）",
+    )
     file_id: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
@@ -123,6 +128,11 @@ class FileProcessTask(Base, AuditEntity):
         Text,
         nullable=True,
         comment="失败原因",
+    )
+    summary: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="任务文件摘要",
     )
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime,

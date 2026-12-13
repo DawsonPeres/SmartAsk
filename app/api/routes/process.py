@@ -53,13 +53,12 @@ def start_cut_task(
 def start_extract_task(
     req: ProcessTaskStartExtractReq,
 ) -> ApiResponse[ProcessTaskResp]:
-    """发起抽取任务（选链路 + 抽取规则模板）。"""
+    """发起抽取任务（选抽取模板 + 消歧项，与切分任务规则一致）。"""
     return ApiResponse.ok(
         _service().start_extract(
             file_id=req.file_id,
             task_name=req.task_name,
-            link_code=req.link_code,
-            link_codes=req.link_codes,
+            disambiguation=req.disambiguation,
             extract_template=req.extract_template,
         )
     )
@@ -74,6 +73,7 @@ def create_plan(
         _service().start_plan(
             file_id=req.file_id,
             task_name=req.task_name,
+            disambiguation=req.disambiguation,
             steps=req.steps,
             split_rule=req.split_rule,
             split_template=req.split_template,
@@ -100,6 +100,14 @@ def delete_task(
     return ApiResponse.ok(_service().delete_task(task_id))
 
 
+@router.post("/tasks/{task_id}/retry", response_model=ApiResponse[ProcessTaskResp])
+def retry_task(
+    task_id: str,
+) -> ApiResponse[ProcessTaskResp]:
+    """重新执行失败/停止的任务（复用原配置，异步执行）。"""
+    return ApiResponse.ok(_service().retry_task(task_id))
+
+
 @router.get("/tasks", response_model=ApiResponse[PageData[ProcessTaskResp]])
 def list_tasks(
     page_req: Annotated[PageReq, Depends()],
@@ -121,6 +129,12 @@ def list_tasks(
             page_size=page_req.page_size,
         )
     )
+
+
+@router.get("/tasks/running", response_model=ApiResponse[dict])
+def list_running_tasks() -> ApiResponse[dict]:
+    """后台运行进程 + 正在执行的切分/抽取任务（线程级）。"""
+    return ApiResponse.ok(_service().list_running())
 
 
 @router.get("/tasks/{task_id}", response_model=ApiResponse[ProcessTaskResp])

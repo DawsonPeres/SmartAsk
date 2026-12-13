@@ -111,50 +111,33 @@ class ProcessService:
         self,
         file_id: str,
         extract_template: str,
-        link_code: str | None = None,
-        link_codes: list[str] | None = None,
         task_name: str | None = None,
+        disambiguation: str | None = None,
         plan_id: str | None = None,
         seq: int = 1,
         next_task_id: str | None = None,
     ) -> dict[str, Any]:
-        """发起抽取任务（异步）。
+        """发起抽取任务（异步，与切分任务规则一致）。
 
-        校验文件存在、链路（可多选）存在且启用、链路概念存在、抽取模板存在且启用；
-        创建任务后立即返回，后台线程执行流水线（抽取->整理CSV->入Neo4j）。
+        校验文件存在、抽取模板存在且启用；不选链路（去掉链路/概念维度）。
+        消歧项（disambiguation）必填，用于实体冲突判断（消歧项+实体名称区分）。
+        创建任务后立即返回，后台线程执行流水线（抽取->冲突检测->整理CSV->待审核）。
         任务名称默认 文件名+时间戳；同文件已有进行中任务时幂等返回。
         返回任务 dict。
         """
         file_id = str(file_id or "").strip()
         extract_template = str(extract_template or "").strip()
+        disambiguation = str(disambiguation or "").strip()
         if not file_id:
             raise InvalidParamsError("file_id 不能为空")
         if not extract_template:
             raise InvalidParamsError("抽取任务必须选择抽取规则模板")
+        if not disambiguation:
+            raise InvalidParamsError("抽取任务必须填写消歧项")
         task_name = self._resolve_task_name(file_id, task_name)
-        # 归一化链路列表：link_codes 优先，回退单值 link_code
-        codes: list[str] = []
-        if link_codes:
-            codes = [str(c).strip() for c in link_codes if str(c).strip()]
-        if link_code and link_code.strip():
-            code = link_code.strip()
-            if code not in codes:
-                codes.append(code)
-        if not codes:
-            raise InvalidParamsError("抽取任务必须选择至少一条 schema 链路")
 
         self._file_service.get(file_id)
         with SessionLocal() as db:
-            # 校验每条链路 + 合并概念
-            links: list[GraphSchemaLink] = []
-            concept_set: set[str] = set()
-            for code in codes:
-                link = self._get_link(db, code)
-                links.append(link)
-                for c in self._resolve_link_concepts(db, link):
-                    concept_set.add(c)
-            concepts = sorted(concept_set)
-            link_names = "、".join(l.link_name for l in links)
             # 校验抽取模板
             template = db.scalar(
                 select(ExtractRuleTemplate).where(
@@ -175,14 +158,11 @@ class ProcessService:
                 task_id=generate_id("task_"),
                 task_type="extract",
                 task_name=task_name,
+                disambiguation=disambiguation,
                 file_id=file_id,
                 plan_id=plan_id,
                 seq=seq,
                 next_task_id=next_task_id,
-                link_code=codes[0],
-                link_name=link_names,
-                link_codes=codes,
-                concepts=concepts,
                 extract_template=extract_template,
                 status="processing",
                 stage="preprocess",
@@ -196,7 +176,7 @@ class ProcessService:
         # 异步执行：后台线程运行流水线，立即返回
         self._spawn_async(
             task_id,
-            lambda: self._run_extract(task_id, file_id, extract_template),
+            lambda: self._run_extract(task_id, file_id, extract_template, disambiguation=disambiguation),
         )
         return self.get(task_id)
 
@@ -211,6 +191,7 @@ class ProcessService:
         link_codes: list[str] | None = None,
         extract_template: str | None = None,
         split_template: str | None = None,
+        disambiguation: str | None = None,
     ) -> dict[str, Any]:
         """创建文件级流水线计划：按 steps 顺序依次执行任务。
 
@@ -241,6 +222,10 @@ class ProcessService:
                 codes.append(code)
         if "extract" in steps and not (codes and extract_template):
             raise InvalidParamsError("计划含抽取任务时必须提供 link_codes 与 extract_template")
+        if "extract" in steps:
+            disambiguation = str(disambiguation or "").strip()
+            if not disambiguation:
+                raise InvalidParamsError("计划含抽取任务时必须填写消歧项")
         if "cut" in steps and not split_rule:
             split_rule = "auto"
         split_template = str(split_template or "").strip() or None
@@ -279,6 +264,7 @@ class ProcessService:
                 elif step == "extract":
                     task.link_code = codes[0] if codes else None
                     task.link_codes = codes or None
+                    task.disambiguation = disambiguation
                     task.link_name = "、".join(v[0] for v in link_meta.values())
                     concept_set: set[str] = set()
                     for _, cpts in link_meta.values():
@@ -300,7 +286,7 @@ class ProcessService:
             if steps[0] == "cut":
                 self._run_cut(task_ids[0], file_id, split_rule, plan_id=plan_id, split_template=split_template)
             else:
-                self._run_extract(task_ids[0], file_id, extract_template or "", plan_id=plan_id)
+                self._run_extract(task_ids[0], file_id, extract_template or "", plan_id=plan_id, disambiguation=disambiguation)
         except SmartAskError as exc:
             # 首任务失败：不阻断，返回失败任务
             logger.warning("流水线首任务失败: plan_id=%s error=%s", plan_id, exc.detail)
@@ -371,19 +357,19 @@ class ProcessService:
         file_id: str,
         extract_template: str,
         plan_id: str | None = None,
+        disambiguation: str | None = None,
     ) -> dict[str, Any]:
-        """执行抽取任务流水线：文件前处理 -> 抽取中 -> 整理中(CSV) -> 入库中(Neo4j) -> 完成。
+        """执行抽取任务流水线：文件前处理 -> 抽取中 -> 冲突检测 -> 整理中(CSV) -> 待审核。
 
-        进度阶段：preprocess / extract / organize / import / done|failed。
-        整理中生成实体/关系 CSV（存 upload/export/{task_id}/，可下载）；
-        入库中调用 graph_import_service 写入 Neo4j。
+        进度阶段：preprocess / extract / conflict / organize / extract_done（待审核）。
+        文件前处理生成任务摘要；冲突检测对比 Neo4j 已有实体（消歧项+名称）；
+        整理中生成 CSV（可下载）；审核通过后才入 Neo4j。
         """
         from app.services.csv_service import CsvService
-        from app.services.graph_import_service import GraphImportService
 
         logger.info("[抽取任务 %s] 文件 %s 开始执行", task_id, file_id)
         try:
-            # 1) 文件前处理：解析
+            # 1) 文件前处理：解析 + 生成摘要
             logger.info("[抽取任务 %s] 阶段: 文件前处理", task_id)
             self._log(task_id, file_id, "preprocess", "开始文件前处理（解析文档）")
             self._update_progress(task_id, {"preprocess": 60})
@@ -391,7 +377,10 @@ class ProcessService:
             markdown = (parsed.get("markdown") or "").strip()
             if not markdown:
                 raise SmartAskError(detail="文档解析结果为空")
-            self._log(task_id, file_id, "preprocess", f"文件前处理完成，内容长度 {len(markdown)}")
+            # 生成文件摘要（LLM）
+            summary = self._summarize_document(markdown)
+            self._update_task_summary(task_id, summary)
+            self._log(task_id, file_id, "preprocess", f"文件前处理完成，内容长度 {len(markdown)}，已生成摘要")
             self._update_progress(task_id, {"preprocess": 100})
 
             # 2) 抽取中：按抽取模板抽取概念实体及属性
@@ -402,11 +391,23 @@ class ProcessService:
                 file_id,
                 template_code=extract_template,
                 re_extract=False,
+                disambiguation=disambiguation,
             )
             self._update_progress(task_id, {"extract": 100})
-            self._log(task_id, file_id, "extract", "抽取完成")
+            # 按 schema 关系类型自动关联抽取实体（补全关系）
+            schema_rel_count = self._extract_service._apply_schema_relations(file_id, disambiguation)
+            self._log(task_id, file_id, "extract", f"抽取完成，按 schema 关系类型自动关联 {schema_rel_count} 条关系")
 
-            # 3) 整理中：生成 CSV（实体 + 关系）
+            # 3) 冲突检测中：抽取实体与 Neo4j 已有实体对比（消歧项+名称）
+            logger.info("[抽取任务 %s] 阶段: 冲突检测", task_id)
+            self._update_stage(task_id, "conflict")
+            self._log(task_id, file_id, "conflict", "开始冲突检测（消歧项+实体名称）")
+            from app.services.conflict_service import ConflictService
+            conflict_count = ConflictService().detect_conflicts(file_id, disambiguation)
+            self._update_progress(task_id, {"conflict": 100})
+            self._log(task_id, file_id, "conflict", f"冲突检测完成，发现 {conflict_count} 个冲突实体")
+
+            # 4) 整理中：生成 CSV（实体 + 关系）
             logger.info("[抽取任务 %s] 阶段: 整理中（生成 CSV）", task_id)
             self._update_stage(task_id, "organize")
             self._log(task_id, file_id, "organize", "开始整理生成 CSV")
@@ -423,18 +424,10 @@ class ProcessService:
             self._update_progress(task_id, {"organize": 100})
             self._log(task_id, file_id, "organize", f"CSV 整理完成：实体 {entity_count} 条，关系 {rel_count} 条")
 
-            # 4) 入库中：整理为可入 Neo4j 数据并写入
-            logger.info("[抽取任务 %s] 阶段: 入库 Neo4j", task_id)
-            self._update_stage(task_id, "import")
-            self._log(task_id, file_id, "import", "开始入库 Neo4j")
-            GraphImportService().import_by_template(file_id)
-            self._update_progress(task_id, {"import": 100})
-            self._log(task_id, file_id, "import", "Neo4j 入库完成")
-
-            # 5) 完成
-            logger.info("[抽取任务 %s] 阶段: 抽取成功", task_id)
+            # 5) 完成（待审核，不直接入 Neo4j；审核通过后才入库）
+            logger.info("[抽取任务 %s] 阶段: 抽取完成，等待审核", task_id)
             self._update_stage(task_id, "extract_done")
-            self._log(task_id, file_id, "done", "抽取成功")
+            self._log(task_id, file_id, "done", "抽取成功，等待审核")
             self._finish(task_id, status="done", plan_id=plan_id)
             return self.get(task_id)
         except SmartAskError as exc:
@@ -486,7 +479,133 @@ class ProcessService:
             db.commit()
         return {"deleted": True, "task_id": task_id}
 
+    def retry_task(self, task_id: str) -> dict[str, Any]:
+        """重新执行失败/停止的任务（复用原配置，异步执行）。
+
+        cut 任务：清空 Redis 暂存后按 split_rule/split_template 重新切分；
+        extract 任务：re_extract=True 清旧抽取结果后重新抽取（含冲突检测）。
+        """
+        from app.models.file_process_log import FileProcessLog
+        from app.connectors.redis import get_redis
+
+        task_id = str(task_id or "").strip()
+        if not task_id:
+            raise InvalidParamsError("task_id 不能为空")
+        with SessionLocal() as db:
+            task = self._get_task(db, task_id)
+            if task.status not in ("failed", "stopped"):
+                raise InvalidParamsError(f"仅失败/停止的任务可重试，当前状态: {task.status}")
+            file_id = task.file_id
+            task_type = task.task_type
+            split_rule = task.split_rule
+            split_template = task.split_template
+            extract_template = task.extract_template
+            disambiguation = task.disambiguation
+            # 重置任务状态
+            task.status = "processing"
+            task.stage = "preprocess"
+            task.progress = {"preprocess": 10}
+            task.error_msg = None
+            task.stopped_at = None
+            task.finished_at = None
+            task.started_at = datetime.now()
+            db.commit()
+            # 清空旧日志
+            logs = db.scalars(
+                select(FileProcessLog).where(FileProcessLog.task_id == task_id),
+            ).all()
+            for log in logs:
+                log.is_deleted = 1
+            db.commit()
+
+        # 清理旧暂存/旧抽取结果
+        if task_type == "cut":
+            redis = get_redis()
+            if redis is not None:
+                try:
+                    from app.services.cut_service import _SPLIT_STAGING_KEY
+                    redis.delete(_SPLIT_STAGING_KEY.format(file_id=file_id))
+                except Exception:  # noqa: BLE001
+                    pass
+            self._spawn_async(
+                task_id,
+                lambda: self._run_cut(task_id, file_id, split_rule or "auto", split_template=split_template),
+            )
+        else:
+            # 抽取重试：清旧抽取结果
+            try:
+                self._extract_service._clear_extraction(file_id)
+            except Exception:  # noqa: BLE001
+                logger.warning("清理旧抽取结果失败: file_id=%s", file_id)
+            self._spawn_async(
+                task_id,
+                lambda: self._run_extract(task_id, file_id, extract_template or "", disambiguation=disambiguation),
+            )
+        logger.info("[重试] 任务 %s 重新执行（%s）", task_id, task_type)
+        return self.get(task_id)
+
     # ---------------- 查询 ----------------
+
+    def list_running(self) -> dict[str, Any]:
+        """返回后端进程信息 + 正在后台执行的切分/抽取任务（线程级）。
+
+        进程信息：当前 Python 进程（PID/名称/命令行/内存/启动时间）。
+        运行任务：进程内 threading.enumerate() 过滤 process-task-* 线程，
+        解析 task_id 查任务详情（状态/阶段/进度）。
+        """
+        import os
+        import threading
+
+        # 进程信息
+        pid = os.getpid()
+        cmdline = ""
+        memory_mb = 0.0
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmdline = f.read().decode("utf-8", errors="replace").replace("\x00", " ").strip()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            with open(f"/proc/{pid}/status", "r") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        memory_mb = float(line.split()[1]) / 1024.0
+                        break
+        except Exception:  # noqa: BLE001
+            pass
+        process_info = {
+            "pid": pid,
+            "name": "python",
+            "cmdline": cmdline[:200],
+            "memory_mb": round(memory_mb, 1),
+        }
+
+        # 运行任务（进程内线程）
+        task_ids: list[str] = []
+        for t in threading.enumerate():
+            tname = t.name or ""
+            if tname.startswith("process-task-") and t.is_alive():
+                tid = tname[len("process-task-"):].strip()
+                if tid:
+                    task_ids.append(tid)
+        running_tasks: list[dict[str, Any]] = []
+        for tid in task_ids:
+            try:
+                task = self.get(tid)
+                running_tasks.append({
+                    "task_id": tid,
+                    "task_name": task.get("task_name"),
+                    "task_type": task.get("task_type"),
+                    "file_id": task.get("file_id"),
+                    "status": task.get("status"),
+                    "stage": task.get("stage"),
+                    "progress": task.get("progress"),
+                    "thread_name": f"process-task-{tid}",
+                    "started_at": task.get("started_at"),
+                })
+            except Exception:  # noqa: BLE001 - 任务可能已删除
+                continue
+        return {"process": process_info, "running_tasks": running_tasks}
 
     def list(
         self,
@@ -746,6 +865,33 @@ class ProcessService:
         ts = datetime.now().strftime("%Y%m%d_%H%M")
         return f"{base}_{ts}"
 
+    def _summarize_document(self, markdown: str, max_len: int = 500) -> str:
+        """生成文档摘要（LLM 抽取前 N 字，失败降级为截断）。"""
+        try:
+            from app.connectors.llm import llm_client
+            from app.core.logging import get_logger as _gl
+            logger = _gl("services.process")
+            prompt = (
+                "请用中文总结以下文档的核心内容（200字以内），"
+                "概括文档主题、主要实体和关键信息：\n\n" + markdown[:6000]
+            )
+            resp = llm_client.chat_completion(messages=[{"role": "user", "content": prompt}])
+            text = str(resp or "").strip()
+            if text:
+                return text[:max_len]
+        except Exception as exc:  # noqa: BLE001 - 摘要失败降级
+            logger.warning("文档摘要生成失败（降级为截断）: %s", exc)
+        # 降级：截取开头
+        return markdown[:max_len]
+
+    def _update_task_summary(self, task_id: str, summary: str) -> None:
+        """更新任务的文件摘要。"""
+        with SessionLocal() as db:
+            task = db.get(FileProcessTask, task_id)
+            if task is not None:
+                task.summary = summary
+                db.commit()
+
     def _spawn_async(self, task_id: str, fn: Any) -> None:
         """在后台线程执行任务流水线（daemon 线程，不阻塞请求返回）。"""
         import threading
@@ -798,6 +944,8 @@ class ProcessService:
             "task_id": task.task_id,
             "task_type": task.task_type,
             "task_name": task.task_name,
+            "disambiguation": task.disambiguation,
+            "summary": task.summary,
             "file_id": task.file_id,
             "plan_id": task.plan_id,
             "seq": task.seq,

@@ -290,3 +290,23 @@ def pending_export(
             "X-Row-Count": str(row_count),
         },
     )
+
+
+@router.get("/conflicts-v2", response_model=ApiResponse[list[dict]])
+def extraction_conflicts_v2(
+    doc_id: str,
+) -> ApiResponse[list[dict]]:
+    """冲突实体列表（消歧项+名称判断，conflict_status=conflict）。"""
+    from app.services.conflict_service import ConflictService
+    return ApiResponse.ok(ConflictService().list_conflicts(doc_id))
+
+
+@router.post("/conflicts/{entity_id}/resolve", response_model=ApiResponse[dict])
+def resolve_conflict(
+    doc_id: str,
+    entity_id: str,
+    action: Annotated[str, Body(embed=True)],
+) -> ApiResponse[dict]:
+    """冲突裁决：action=merge（融合到已有实体）/ delete（删除当前抽取冲突实体）。"""
+    from app.services.conflict_service import ConflictService
+    return ApiResponse.ok(ConflictService().resolve_conflict(entity_id, action))

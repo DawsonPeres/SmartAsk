@@ -3,6 +3,13 @@ import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import type { ApiResponse } from '@/types/common'
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** 请求失败时是否静默（不弹红色错误提示） */
+    silent?: boolean
+  }
+}
+
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '',
   timeout: 60000,
@@ -24,13 +31,14 @@ export function setSilent(v: boolean) { silentMode = v }
 http.interceptors.response.use(
   (response) => {
     const body = response.data as ApiResponse
+    const silent = (response.config as { silent?: boolean })?.silent || silentMode
     // 二进制流（下载）直接返回
     if (body instanceof Blob) return body as unknown as typeof response
     if (body && typeof body === 'object' && 'code' in body) {
       if (body.code === 0) {
         return body as unknown as typeof response
       }
-      if (!silentMode) {
+      if (!silent) {
         ElMessage.error(body.message || '操作失败')
       }
       throw new ApiError(body.code, body.message || '操作失败')
@@ -44,7 +52,7 @@ http.interceptors.response.use(
     if (status === 404) msg = '接口不存在'
     if (status === 500) msg = '服务内部错误'
     if (!error.response) msg = '无法连接到服务器，请检查后端是否已启动'
-    if (!silentMode) ElMessage.error(msg)
+    if (!(error.config as { silent?: boolean })?.silent && !silentMode) ElMessage.error(msg)
     throw new ApiError(status || -1, msg)
   }
 )

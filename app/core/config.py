@@ -76,10 +76,14 @@ class Settings(BaseSettings):
     embedding_api_key: str = Field(default="dummy")
 
     # ===================== MinerU =====================
-    mineru_base_url: str = Field(default="http://10.73.61.45:24360")
-    mineru_api_key: str = Field(default="")
-    mineru_mode: str = Field(default="local")
-    mineru_timeout: int = Field(default=120)
+    # mode=official: 使用 MinerU 官方免费 API（https://mineru.net/apiManage/docs）
+    # mode=local: 使用自建 MinerU 服务（默认废弃）
+    mineru_base_url: str = Field(default="https://mineru.net")
+    mineru_api_key: str = Field(default="sk-k1frwzy8V8pawDBgHFlKNMSR0LGh6ip5bgbVmLyyyLpdiFQ6")
+    mineru_mode: str = Field(default="official")
+    mineru_timeout: int = Field(default=600)
+    mineru_model_version: str = Field(default="vlm")
+    # 以下两项仅 local 模式使用
     mineru_backend: str = Field(default="hybrid-engine")
     mineru_effort: str = Field(default="medium")
 

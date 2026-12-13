@@ -5,6 +5,33 @@
       <el-button :icon="Refresh" @click="loadTasks">刷新</el-button>
     </PageHeader>
 
+    <!-- 后台运行进程面板 -->
+    <div class="page-card running-panel">
+      <div class="running-header">
+        <div class="running-title">
+          <span class="dot" :class="{ active: runningTasks.length > 0 }" />
+          后台运行进程
+          <el-tag v-if="runningTasks.length" size="small" type="warning">{{ runningTasks.length }} 个任务执行中</el-tag>
+        </div>
+        <span class="text-secondary running-sub">后端进程 PID: {{ runningProcess.pid }} · 内存 {{ runningProcess.memory_mb }}MB</span>
+      </div>
+      <div v-if="runningTasks.length" class="running-list">
+        <div v-for="rt in runningTasks" :key="rt.task_id" class="running-item">
+          <div class="ri-main">
+            <span class="ri-name">{{ rt.task_name || rt.task_id }}</span>
+            <el-tag size="small" :type="rt.task_type === 'cut' ? 'info' : 'primary'">{{ rt.task_type === 'cut' ? '切分' : '抽取' }}</el-tag>
+            <span class="ri-stage">阶段：{{ stageLabel(rt.stage) }}</span>
+            <el-progress :percentage="rtProgress(rt)" :stroke-width="8" style="width: 180px" />
+          </div>
+          <div class="ri-meta">
+            <span class="text-secondary">{{ rt.thread_name }}</span>
+            <span class="text-secondary">{{ rt.started_at || '' }}</span>
+          </div>
+        </div>
+      </div>
+      <div v-else class="running-empty">当前无后台执行任务</div>
+    </div>
+
     <div class="page-card">
       <!-- 双线 Tab -->
       <el-tabs v-model="activeType" @tab-change="onTypeChange">
@@ -16,6 +43,7 @@
             @stop="onStop"
             @goto="gotoReview"
             @remove="onRemoveTask"
+            @retry="onRetry"
           />
         </el-tab-pane>
         <el-tab-pane label="抽取任务" name="extract">
@@ -26,6 +54,7 @@
             @stop="onStop"
             @goto="gotoReview"
             @remove="onRemoveTask"
+            @retry="onRetry"
           />
         </el-tab-pane>
       </el-tabs>
@@ -124,22 +153,9 @@
 
         <!-- 抽取线表单 -->
         <template v-else>
-          <el-form-item label="Schema链路" required>
-            <el-select
-              v-model="startForm.link_codes"
-              multiple
-              filterable
-              placeholder="选择链路（可多选，必填）"
-              style="width: 100%"
-              @change="onLinkForExtract"
-            >
-              <el-option v-for="l in links" :key="l.link_code" :value="l.link_code" :label="l.link_name" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="linkConcepts.length" label="链路概念">
-            <div class="link-concepts">
-              <el-tag v-for="c in linkConcepts" :key="c" size="small" type="info">{{ c }}</el-tag>
-            </div>
+          <el-form-item label="消歧项" required>
+            <el-input v-model="startForm.disambiguation" placeholder="消歧项（必填），用于实体冲突判断，如：2024年第1期机务案例" />
+            <div class="plan-hint">抽取实体与 Neo4j 已有实体通过「消歧项 + 实体名称」区分</div>
           </el-form-item>
           <el-form-item label="抽取模板" required>
             <el-select
@@ -162,7 +178,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -172,7 +188,7 @@ import TaskTable from './ProcessTaskTable.vue'
 import { listFiles, getFile } from '@/api/file'
 import { listLinks, getLinkDetail } from '@/api/schema'
 import { listTemplates } from '@/api/rule'
-import { startCutTask, startExtractTask, stopTask, listProcessTasks, createProcessPlan, deleteProcessTask } from '@/api/process'
+import { startCutTask, startExtractTask, stopTask, listProcessTasks, createProcessPlan, deleteProcessTask, retryProcessTask, listRunningTasks, type RunningTask } from '@/api/process'
 import type { ProcessTaskResp } from '@/types/process'
 import type { FileListResp } from '@/types/file'
 import type { LinkResp } from '@/types/schema'
@@ -200,6 +216,7 @@ const startForm = reactive<{
   split_template: string
   link_codes: string[]
   extract_template: string
+  disambiguation: string
 }>({
   task_type: 'cut',
   mode: 'single',
@@ -210,6 +227,7 @@ const startForm = reactive<{
   split_template: '',
   link_codes: [],
   extract_template: '',
+  disambiguation: '',
 })
 
 // 选项数据
@@ -282,6 +300,7 @@ function openStartDialog() {
   startForm.split_template = ''
   startForm.link_codes = []
   startForm.extract_template = ''
+  startForm.disambiguation = ''
   linkConcepts.value = []
   // 支持从文件详情页跳转预选
   const qid = typeof route.query.file_id === 'string' ? route.query.file_id : undefined
@@ -348,8 +367,8 @@ async function submitStart() {
       return
     }
     const needExtract = startForm.steps.includes('extract')
-    if (needExtract && !startForm.link_codes.length) {
-      ElMessage.warning('流水线含抽取任务，请选择至少一条 schema 链路')
+    if (needExtract && !startForm.disambiguation.trim()) {
+      ElMessage.warning('流水线含抽取任务，请填写消歧项')
       return
     }
     if (needExtract && !startForm.extract_template) {
@@ -362,8 +381,8 @@ async function submitStart() {
       return
     }
   } else {
-    if (!startForm.link_codes.length) {
-      ElMessage.warning('请选择至少一条 schema 链路')
+    if (!startForm.disambiguation.trim()) {
+      ElMessage.warning('请填写消歧项')
       return
     }
     if (!startForm.extract_template) {
@@ -382,6 +401,7 @@ async function submitStart() {
         split_template: startForm.split_template || null,
         link_codes: startForm.link_codes.length ? startForm.link_codes : null,
         extract_template: startForm.extract_template || null,
+        disambiguation: startForm.disambiguation,
       })
       ElMessage.success('流水线已创建，异步执行中')
     } else if (startForm.task_type === 'cut') {
@@ -396,7 +416,7 @@ async function submitStart() {
       await startExtractTask({
         file_id: startForm.file_id,
         task_name: startForm.task_name,
-        link_codes: startForm.link_codes.length ? startForm.link_codes : null,
+        disambiguation: startForm.disambiguation,
         extract_template: startForm.extract_template,
       })
       ElMessage.success('抽取任务已发起，异步执行中')
@@ -441,6 +461,56 @@ async function onRemoveTask(task: ProcessTaskResp) {
   } catch { /* 已提示 */ }
 }
 
+async function onRetry(task: ProcessTaskResp) {
+  try {
+    await ElMessageBox.confirm(`确认重新执行任务「${task.task_name || task.task_id}」吗？将复用原配置重新切分/抽取。`, '重新执行', {
+      type: 'warning',
+      confirmButtonText: '重新执行',
+      cancelButtonText: '取消',
+    })
+  } catch { return }
+  try {
+    await retryProcessTask(task.task_id)
+    ElMessage.success('任务已重新执行')
+    await loadTasks()
+  } catch { /* 已提示 */ }
+}
+
+/* ---------- 后台运行进程 ---------- */
+const runningProcess = reactive<{ pid: number; name: string; cmdline: string; memory_mb: number }>({ pid: 0, name: '', cmdline: '', memory_mb: 0 })
+const runningTasks = ref<RunningTask[]>([])
+let runningTimer: ReturnType<typeof setInterval> | null = null
+
+function stageLabel(s?: string | null): string {
+  return {
+    preprocess: '文件前处理', cut: '切分中', embed_upload: '入库中',
+    extract: '抽取中', conflict: '冲突检测', organize: '整理中',
+    cut_done: '待审核', extract_done: '待审核', import_done: '已入库',
+    done: '完成', failed: '失败', rejected: '已驳回',
+  }[s || ''] || s || '-'
+}
+
+function rtProgress(t: RunningTask): number {
+  const p = t.progress || {}
+  const stages = t.task_type === 'cut' ? ['preprocess', 'cut'] : ['preprocess', 'extract', 'conflict', 'organize']
+  if (!stages.length) return 0
+  return Math.min(100, Math.round(stages.reduce((a, s) => a + Number(p[s] || 0), 0) / stages.length))
+}
+
+async function loadRunning() {
+  try {
+    const res = await listRunningTasks()
+    runningProcess.pid = res.process?.pid ?? 0
+    runningProcess.name = res.process?.name ?? ''
+    runningProcess.cmdline = res.process?.cmdline ?? ''
+    runningProcess.memory_mb = res.process?.memory_mb ?? 0
+    const prevCount = runningTasks.value.length
+    runningTasks.value = res.running_tasks || []
+    // 运行任务数量变化时刷新任务列表
+    if (runningTasks.value.length !== prevCount) loadTasks()
+  } catch { /* 已提示 */ }
+}
+
 function gotoReview(task: ProcessTaskResp) {
   const base = task.task_type === 'cut' ? '/cut' : '/extraction'
   window.open(`${base}?doc_id=${task.file_id}`, '_blank')
@@ -451,6 +521,12 @@ onMounted(() => {
   loadFiles()
   loadLinks()
   loadTemplates()
+  loadRunning()
+  runningTimer = setInterval(loadRunning, 3000)
+})
+
+onBeforeUnmount(() => {
+  if (runningTimer) clearInterval(runningTimer)
 })
 </script>
 
@@ -473,5 +549,80 @@ onMounted(() => {
 }
 .plan-step-tag {
   margin-right: 4px;
+}
+.running-panel {
+  margin-bottom: 16px;
+}
+.running-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.running-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c0c4cc;
+}
+.dot.active {
+  background: #e6a23c;
+  animation: pulse 1.2s infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.running-sub {
+  font-size: 12px;
+}
+.running-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.running-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: #fafbfc;
+}
+.ri-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ri-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #303133;
+}
+.ri-stage {
+  font-size: 12px;
+  color: #606266;
+}
+.ri-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  align-items: flex-end;
+}
+.running-empty {
+  font-size: 13px;
+  color: #909399;
+  padding: 8px 0;
 }
 </style>

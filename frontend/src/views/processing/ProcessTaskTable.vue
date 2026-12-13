@@ -51,10 +51,11 @@
         <span class="text-secondary error-text">{{ row.error_msg || '-' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="220" align="center" fixed="right">
+    <el-table-column label="操作" width="260" align="center" fixed="right">
       <template #default="{ row }">
         <el-button v-if="['pending', 'processing'].includes(row.status)" link type="warning" size="small" @click="$emit('stop', row)">停止</el-button>
         <el-button v-if="row.status === 'done'" link type="primary" size="small" @click="$emit('goto', row)">{{ type === 'cut' ? '切分审核' : '抽取审核' }}</el-button>
+        <el-button v-if="['failed', 'stopped'].includes(row.status)" link type="success" size="small" @click="$emit('retry', row)">重新执行</el-button>
         <el-button link size="small" @click="viewDetail(row)">详情</el-button>
         <el-button link type="danger" size="small" @click="$emit('remove', row)">删除</el-button>
       </template>
@@ -120,6 +121,7 @@ defineEmits<{
   stop: [task: ProcessTaskResp]
   goto: [task: ProcessTaskResp]
   remove: [task: ProcessTaskResp]
+  retry: [task: ProcessTaskResp]
 }>()
 
 const logs = ref<{ log_id: string; stage?: string | null; level: string; message?: string | null; create_at?: string | null }[]>([])
@@ -162,8 +164,16 @@ function overallProgress(row: ProcessTaskResp): number {
   const p = row.progress || {}
   const values = Object.values(p)
   if (!values.length) return row.status === 'done' ? 100 : 0
-  const sum = values.reduce((a, b) => a + Number(b || 0), 0)
-  return Math.min(100, Math.round(sum / values.length))
+  // 按阶段权重：每个阶段平均权重，避免单字段 100% 误判为完成
+  const knownStages = row.task_type === 'cut'
+    ? ['preprocess', 'cut']
+    : ['preprocess', 'extract', 'conflict', 'organize']
+  const weighted = knownStages.reduce((acc, stage) => {
+    acc += Number(p[stage] || 0)
+    return acc
+  }, 0)
+  const weight = knownStages.length
+  return Math.min(100, Math.round(weighted / weight))
 }
 
 function progressStatus(row: ProcessTaskResp): 'exception' | 'success' | undefined {

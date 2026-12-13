@@ -7,9 +7,12 @@
       <div class="toolbar">
         <el-input v-model="filterKeyword" placeholder="按任务名称搜索" clearable size="small" style="width: 220px" @input="loadTasks" />
         <el-select v-model="filterStatus" placeholder="审核状态（全部）" clearable size="small" style="width: 160px" @change="loadTasks">
+          <el-option value="processing" label="进行中" />
           <el-option value="done" label="待审核" />
           <el-option value="imported" label="已入库" />
           <el-option value="rejected" label="已驳回" />
+          <el-option value="failed" label="已失败" />
+          <el-option value="stopped" label="已停止" />
         </el-select>
         <el-button :icon="Refresh" size="small" @click="loadTasks">刷新</el-button>
       </div>
@@ -220,7 +223,7 @@ async function loadTasks() {
     const res = await listProcessTasks({ page: 1, page_size: 100, task_type: 'cut' })
     let items = res.items || []
     // 筛选：待审核(done)/已入库(imported)/已驳回(rejected)
-    items = items.filter((t) => ['done', 'imported', 'rejected'].includes(t.status))
+    items = items.filter((t) => ['processing', 'done', 'imported', 'rejected', 'failed', 'stopped'].includes(t.status))
     if (filterStatus.value) {
       items = items.filter((t) => t.status === filterStatus.value)
     }

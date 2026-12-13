@@ -1,0 +1,97 @@
+[
+    {
+        "type": "text",
+        "text": "1.1 分相区后VCB二次断开",
+        "text_level": 2,
+        "page_idx": 0,
+        "anchor": "_Toc24181"
+    },
+    {
+        "type": "text",
+        "text": "1.1.1 问题描述",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "配属XX局CRH2A-2XX9列动车组担当D3XX5次交路，00车主控，升06车受电弓，运行到三水南至广州南区间时，全列VCB断开，司机手动闭合VCB正常。",
+        "page_idx": 0
+    },
+    {
+        "type": "image",
+        "img_path": "images/9c4cc7febe2fe0ec1aacd4a901cfaaf0fb4fc10e284aae4bd33e2275a7f18aef.jpg",
+        "image_caption": [],
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "1.1.2 检查情况",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "（1）查看MON屏故障记录，故障发生时刻无相关故障记录。",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "（2）库内升06车受电弓，全列高压供电状态正常，多次合断VCB及库内过分相试验，全列VCB动作正常。",
+        "page_idx": 0
+    },
+    {
+        "type": "table",
+        "table_caption": [],
+        "table_body": "<table><tr><td><p>T1</p></td><td><p>T1</p></td><td><p>T1</p></td></tr><tr><td><p>T1</p></td><td><p>T1</p></td><td><p>T1</p></td></tr><tr><td><p>T1</p></td><td><p>T1</p></td><td><p>T1</p></td></tr></table>",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "（3）下载DRWTD数据，数据显示：",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "① 21:40:20，动车组GFX分相状态-6号车（M613）变为1，车辆开始过分相，全列VCB断开，接收磁钢信号时列车里程为：762682。",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "② 21:41:03，动车组GFX分相状态-6号车（M613）变为0，全列VCB闭合，三次侧电压逐渐恢复。接收磁钢信号时列车里程为：763196。",
+        "page_idx": 0
+    },
+    {
+        "type": "table",
+        "table_caption": [],
+        "table_body": "<table><tr><td><p>T2</p></td><td><p>T2</p></td><td><p>T2</p></td></tr><tr><td><p><img alt=\"5\" src=\"images/ddc340346030fdd346754905bc8108ea00aaed63c388cb2c37e14f074954b1c2.png\"/></p></td><td><p>相状态-6</p></td><td><p>相状态-6</p></td></tr></table>",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "③ 21:41:57，动车组GFX分相状态-6号车（M613）再次变为1，列车再次",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "因此，分析列车全列VCB自动断开的原因为：",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "21:41:03，里程为763196，速度为27km/h，此时经过G3感应器，VCB闭合；21:41:57，里程为763368，速度为8 km/h，21:41:03-21:41:57间行驶172m，分析此时经过G4感应器。列车在自动过分相区间内运行速度较低，30s未接收到G4信号的工况下，自动过分相装置自动复位，在经过地面过分相装置感应器G4时，自动过分相装置默认为再次接收到G2自动过分相信号，断开全列VCB。",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "1.1.4 小结",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "【排查思路】分相区后VCB二次断开故障、分相区后停车再次开车后VCB异常断开故障优先考虑是否车辆速度过慢，导致G3-G4间运行时间超过动车组自动过分相装置[预告合] 信号自动初始设置时间30s，自动过分相装置自动初始设置，经过G4点时误认为是下一个分相区的G2点，导致车辆VCB二次断开。",
+        "page_idx": 0
+    },
+    {
+        "type": "text",
+        "text": "【解决措施】根据自动过分相装置信号原理，为保证自动过分相在一个分相区间正常工作，不发生自动过分相装置自动复位的情况，列车通过分相区时，速度应满足如下限速：",
+        "page_idx": 0
+    }
+]

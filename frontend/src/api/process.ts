@@ -53,3 +53,15 @@ export function downloadTaskFile(taskId: string, filename: string) {
 export function deleteProcessTask(taskId: string) {
   return del<{ deleted: boolean; task_id: string }>(`/knowledge/process/tasks/${taskId}`)
 }
+
+export function retryProcessTask(taskId: string) {
+  return post<ProcessTaskResp>(`/knowledge/process/tasks/${taskId}/retry`)
+}
+
+export interface RunningTask extends ProcessTaskResp {
+  thread_name?: string | null
+}
+
+export function listRunningTasks() {
+  return get<{ process: { pid: number; name: string; cmdline: string; memory_mb: number }; running_tasks: RunningTask[] }>('/knowledge/process/tasks/running', undefined, { silent: true })
+}

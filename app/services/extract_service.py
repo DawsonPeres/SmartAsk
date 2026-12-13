@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 
 from app.connectors.langextract import lang_extract_client
 from app.connectors.llm import llm_client
@@ -140,6 +140,7 @@ class ExtractService:
         file_id: str,
         template_code: str = _DEFAULT_TEMPLATE_CODE,
         re_extract: bool = False,
+        disambiguation: str | None = None,
     ) -> dict[str, Any]:
         """按规则模板抽取文件实体/关系/概念并落库（langextract 引擎）。
 
@@ -210,7 +211,7 @@ class ExtractService:
         # 关系重定向到融合后的实体
         relations = self._redirect_relations(relations, merged)
 
-        counts = self._persist_extraction(file_id, merged, relations, concepts)
+        counts = self._persist_extraction(file_id, merged, relations, concepts, disambiguation=disambiguation)
         logger.info("[抽取] 文件 %s 抽取完成：实体 %d、关系 %d、概念 %d", file_id, counts.get("entities", 0), counts.get("relations", 0), counts.get("concepts", 0))
         self._update_file_status(file_id, FileStatus.EXTRACTING, "抽取完成")
         return counts
@@ -260,12 +261,20 @@ class ExtractService:
         merged: list[dict[str, Any]],
         relations: list[dict[str, Any]],
         concepts: list[Any],
+        disambiguation: str | None = None,
     ) -> dict[str, Any]:
         """把抽取结果落库（概念/实体/属性/关系），返回计数 dict。
 
         复用原 extract() 的落库逻辑：concept 按 name 复用、实体含同义词、
         属性支持 dict/list 两种形态、关系端点需命中实体。
         """
+        # 加载 schema 实体类型（概念），用于抽取实体归类
+        from app.models.graph_schema import GraphEntityType
+        schema_concepts: list[dict[str, str]] = []
+        with SessionLocal() as db2:
+            rows = db2.execute(select(GraphEntityType).where(GraphEntityType.is_deleted == 0)).scalars().all()
+            schema_concepts = [{"type_code": r.type_code, "type_name": r.type_name} for r in rows]
+
         with SessionLocal() as db:
             concept_id_by_name: dict[str, str] = {}
             for concept in concepts:
@@ -307,13 +316,45 @@ class ExtractService:
                     synonyms = [synonyms]
                 synonyms = [str(s).strip() for s in synonyms if str(s).strip()][:20]
                 concept_name = str(ent.get("concept") or "").strip()
+                # 优先匹配 schema 实体类型（概念）：tag/type 或显式 concept 与 type_name 匹配
+                if not concept_name:
+                    for sc in schema_concepts:
+                        if str(sc["type_name"]).strip() == (tag or "").strip():
+                            concept_name = sc["type_name"]
+                            break
+                # 在抽取概念中找，找不到则尝试 schema 概念（全局）
                 concept_id = concept_id_by_name.get(concept_name)
+                if concept_id is None and concept_name:
+                    # 匹配 schema 概念：在全局 FileExtractionConcept 中复用或新建
+                    sc_match = next(
+                        (sc for sc in schema_concepts if str(sc["type_name"]).strip() == concept_name.strip()),
+                        None,
+                    )
+                    if sc_match is not None:
+                        existing_concept = db.execute(
+                            select(FileExtractionConcept).where(
+                                FileExtractionConcept.concept_name == concept_name,
+                            ),
+                        ).scalars().first()
+                        if existing_concept is not None:
+                            concept_id = existing_concept.concept_id
+                            concept_id_by_name[concept_name] = concept_id
+                        else:
+                            cid = generate_id("concept_")
+                            db.add(FileExtractionConcept(
+                                concept_id=cid,
+                                concept_name=concept_name,
+                                description=f"schema 实体类型 {sc_match['type_code']}",
+                            ))
+                            concept_id_by_name[concept_name] = cid
+                            concept_id = cid
                 db.add(FileExtractionEntity(
                     entity_id=entity_id,
                     file_id=file_id,
                     concept_id=concept_id,
                     entity_name=name,
                     tag=tag,
+                    disambiguation=str(disambiguation or "").strip() or None,
                     synonyms=synonyms,
                     description=description,
                     fragment=fragment,
@@ -393,7 +434,24 @@ class ExtractService:
                 .limit(size)
             )
             items = list(db.execute(stmt).scalars().all())
-        return {"items": items, "total": total, "page": page, "size": size}
+        return {
+            "items": [
+                {
+                    "entity_id": r.entity_id,
+                    "entity_name": r.entity_name,
+                    "tag": r.tag,
+                    "disambiguation": r.disambiguation,
+                    "conflict_status": r.conflict_status,
+                    "conflict_with": r.conflict_with,
+                    "synonyms": r.synonyms or [],
+                    "desc": r.description,
+                    "fragment": r.fragment,
+                    "review_status": r.review_status,
+                }
+                for r in items
+            ],
+            "total": total, "page": page, "size": size,
+        }
 
     def relations(
         self,
@@ -417,7 +475,22 @@ class ExtractService:
                 .limit(size)
             )
             items = list(db.execute(stmt).scalars().all())
-        return {"items": items, "total": total, "page": page, "size": size}
+        return {
+            "items": [
+                {
+                    "relation_id": r.relation_id,
+                    "relation_from": r.relation_from,
+                    "relation_from_name": r.relation_from_name,
+                    "relation_to": r.relation_to,
+                    "relation_to_name": r.relation_to_name,
+                    "relation_type": r.relation_type,
+                    "relation_name": r.relation_name,
+                    "review_status": r.review_status,
+                }
+                for r in items
+            ],
+            "total": total, "page": page, "size": size,
+        }
 
     def concepts(self, file_id: str) -> list[dict[str, Any]]:
         """查询文件涉及的概念列表：[{concept_id, concept_name}]。"""
@@ -477,7 +550,7 @@ class ExtractService:
         }
 
     def entity_detail(self, entity_id: str) -> dict[str, Any]:
-        """实体详情（含属性列表）。"""
+        """实体详情（含属性列表 + 关系列表）。"""
         with SessionLocal() as db:
             entity = db.get(FileExtractionEntity, entity_id)
             if entity is None:
@@ -491,6 +564,28 @@ class ExtractService:
             if entity.concept_id:
                 concept = db.get(FileExtractionConcept, entity.concept_id)
                 concept_name = concept.concept_name if concept else None
+            # 该实体参与的关系（作为源或目标）
+            rel_rows = db.execute(
+                select(FileExtractionRelation).where(
+                    or_(
+                        FileExtractionRelation.relation_from == entity_id,
+                        FileExtractionRelation.relation_to == entity_id,
+                    ),
+                    FileExtractionRelation.file_id == entity.file_id,
+                ),
+            ).scalars().all()
+            relations = [
+                {
+                    "relation_id": r.relation_id,
+                    "relation_from": r.relation_from,
+                    "relation_from_name": r.relation_from_name,
+                    "relation_to": r.relation_to,
+                    "relation_to_name": r.relation_to_name,
+                    "relation_type": r.relation_type,
+                    "relation_name": r.relation_name,
+                }
+                for r in rel_rows
+            ]
         return {
             "entity_id": entity.entity_id,
             "name": entity.entity_name,
@@ -503,6 +598,9 @@ class ExtractService:
             "img_url": entity.img_url,
             "video_url": entity.video_url,
             "review_status": entity.review_status,
+            "disambiguation": entity.disambiguation,
+            "conflict_status": entity.conflict_status,
+            "conflict_with": entity.conflict_with,
             "attributes": [
                 {
                     "name": a.attr_name,
@@ -511,6 +609,7 @@ class ExtractService:
                 }
                 for a in attrs
             ],
+            "relations": relations,
         }
 
     def update_entity(
@@ -734,6 +833,94 @@ class ExtractService:
                 return
             record.full_summary = abstract
             db.commit()
+
+    def _apply_schema_relations(self, file_id: str, disambiguation: str | None = None) -> int:
+        """根据 schema 关系类型（from_type/to_type）自动建立抽取实体间关系。
+
+        逻辑：
+        1. 加载 schema 关系类型（graph_relation_type, status=1）
+        2. 加载实体类型（graph_entity_type）建立 type_code → type_name 映射
+        3. 查该文件抽取实体（按 disambiguation），按概念分组
+        4. 对每条 schema 关系：from_type 概念实体 × to_type 概念实体 全量关联
+        5. 已存在相同关系（from/relation/to）跳过
+        返回新增关系数。
+        """
+        from app.models.graph_schema import GraphEntityType, GraphRelationType
+        from app.models.extraction import FileExtractionConcept
+
+        with SessionLocal() as db:
+            rel_types = db.execute(
+                select(GraphRelationType).where(
+                    GraphRelationType.status == 1,
+                    GraphRelationType.is_deleted == 0,
+                ),
+            ).scalars().all()
+            ent_types = db.execute(
+                select(GraphEntityType).where(GraphEntityType.is_deleted == 0),
+            ).scalars().all()
+            # type_code -> type_name
+            type_name_by_code: dict[str, str] = {
+                r.type_code: r.type_name for r in ent_types
+            }
+            # 查该文件实体（带概念）
+            entities = db.execute(
+                select(FileExtractionEntity).where(
+                    FileExtractionEntity.file_id == file_id,
+                ),
+            ).scalars().all()
+            # 实体按概念名分组：concept_id -> 实体列表
+            concept_by_id: dict[str, str] = {}
+            if entities:
+                cids = {e.concept_id for e in entities if e.concept_id}
+                if cids:
+                    concepts = db.execute(
+                        select(FileExtractionConcept).where(
+                            FileExtractionConcept.concept_id.in_(cids),
+                        ),
+                    ).scalars().all()
+                    concept_by_id = {c.concept_id: c.concept_name for c in concepts}
+            # 已存在关系 key（from_name|relation|to_name）
+            existing_keys: set[tuple[str, str, str]] = set()
+            rel_rows = db.execute(
+                select(FileExtractionRelation).where(FileExtractionRelation.file_id == file_id),
+            ).scalars().all()
+            for r in rel_rows:
+                existing_keys.add((str(r.relation_from_name or ""), str(r.relation_name or r.relation_type or ""), str(r.relation_to_name or "")))
+
+            created = 0
+            for rt in rel_types:
+                from_tname = type_name_by_code.get(rt.from_type or "")
+                to_tname = type_name_by_code.get(rt.to_type or "")
+                if not from_tname or not to_tname:
+                    continue
+                rel_name = rt.relation_name or ""
+                # from 概念实体集合、to 概念实体集合
+                from_ents = [e for e in entities if concept_by_id.get(e.concept_id) == from_tname]
+                to_ents = [e for e in entities if concept_by_id.get(e.concept_id) == to_tname]
+                for fe in from_ents:
+                    for te in to_ents:
+                        if fe.entity_id == te.entity_id:
+                            continue
+                        key = (str(fe.entity_name or ""), rel_name, str(te.entity_name or ""))
+                        if key in existing_keys:
+                            continue
+                        db.add(FileExtractionRelation(
+                            relation_id=generate_id("rel_"),
+                            file_id=file_id,
+                            relation_from=fe.entity_id,
+                            relation_from_name=fe.entity_name,
+                            relation_to=te.entity_id,
+                            relation_to_name=te.entity_name,
+                            relation_type=rel_name,
+                            relation_name=rel_name,
+                            review_status=ReviewStatus.PENDING.value,
+                        ))
+                        existing_keys.add(key)
+                        created += 1
+            db.commit()
+        if created:
+            logger.info("[抽取] 按 schema 关系类型自动关联 %d 条关系（文件 %s）", created, file_id)
+        return created
 
     def _clear_extraction(self, file_id: str) -> None:
         """清空文件既有抽取结果。"""

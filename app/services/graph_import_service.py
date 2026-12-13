@@ -239,8 +239,13 @@ class GraphImportService:
         优先按 entity_id / concept_id 精确过滤；knowledge_id 用于按文件归属过滤。
         """
         with SessionLocal() as db:
-            ent_stmt = select(FileExtractionEntity).where(FileExtractionEntity.review_status == "approved")
-            rel_stmt = select(FileExtractionRelation).where(FileExtractionRelation.review_status == "approved")
+            ent_stmt = select(FileExtractionEntity).where(
+                FileExtractionEntity.review_status == "approved",
+                FileExtractionEntity.conflict_status != "deleted",
+            )
+            rel_stmt = select(FileExtractionRelation).where(
+                FileExtractionRelation.review_status == "approved",
+            )
             if knowledge_id is not None:
                 file_ids = [row[0] for row in db.execute(
                     select(FileInfo.file_id).where(FileInfo.knowledge_id == knowledge_id)

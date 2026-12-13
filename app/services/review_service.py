@@ -113,10 +113,16 @@ class ReviewService:
         self._update_file_status(file_id, FileStatus.DONE, reason or "切分审核通过")
 
     def _approve_extract(self, file_id: str, reason: str) -> None:
-        """抽取审核通过：实体/属性/关系状态 approved。"""
+        """抽取审核通过：实体/属性/关系状态 approved + 入 Neo4j。
+
+        冲突实体（conflict_status=deleted）不入图；merged 关联已有实体。
+        """
         with SessionLocal() as db:
             entities = db.execute(
-                select(FileExtractionEntity).where(FileExtractionEntity.file_id == file_id),
+                select(FileExtractionEntity).where(
+                    FileExtractionEntity.file_id == file_id,
+                    FileExtractionEntity.conflict_status != "deleted",
+                ),
             ).scalars().all()
             entity_ids = [e.entity_id for e in entities]
             for e in entities:
@@ -134,14 +140,48 @@ class ReviewService:
                     if reason:
                         a.reject_reason = None
             relations = db.execute(
-                select(FileExtractionRelation).where(FileExtractionRelation.file_id == file_id),
+                select(FileExtractionRelation).where(
+                    FileExtractionRelation.file_id == file_id,
+                ),
             ).scalars().all()
             for r in relations:
                 r.review_status = ReviewStatus.APPROVED.value
                 if reason:
                     r.reject_reason = None
             db.commit()
-        self._update_file_status(file_id, FileStatus.EXTRACTING, reason or "抽取审核通过")
+        # 入 Neo4j（冲突 deleted 实体由 graph_import_service 内部过滤）
+        try:
+            from app.services.graph_import_service import GraphImportService
+            logger.info("[审核] 文件 %s 抽取审核通过，开始入 Neo4j", file_id)
+            GraphImportService().import_by_template(file_id)
+            logger.info("[审核] 文件 %s Neo4j 入库完成", file_id)
+        except Exception as exc:  # noqa: BLE001 - 入库失败不阻断审核状态
+            logger.error("[审核] 文件 %s Neo4j 入库失败: %s", file_id, exc)
+        # 更新抽取任务状态
+        self._update_extract_task_status(file_id, "imported", "抽取审核通过，已入库")
+
+    def _update_extract_task_status(self, file_id: str, status: str, message: str) -> None:
+        """更新该文件最新抽取任务状态（审核通过->imported，驳回->rejected）。"""
+        try:
+            from app.models.file_process_task import FileProcessTask
+            with SessionLocal() as db:
+                task = db.scalar(
+                    select(FileProcessTask)
+                    .where(
+                        FileProcessTask.file_id == file_id,
+                        FileProcessTask.task_type == "extract",
+                        FileProcessTask.is_deleted == 0,
+                    )
+                    .order_by(FileProcessTask.create_at.desc()),
+                )
+                if task is not None:
+                    task.status = status
+                    task.stage = "import_done" if status == "imported" else "rejected"
+                    task.error_msg = message if status == "rejected" else None
+                    db.commit()
+                    logger.info("[审核] 抽取任务 %s 状态更新为 %s", task.task_id, status)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("更新抽取任务状态失败: file_id=%s error=%s", file_id, exc)
 
     def _reject_extract(self, file_id: str, reason: str) -> None:
         """抽取审核驳回：实体/属性/关系状态 rejected。"""
@@ -170,6 +210,7 @@ class ReviewService:
                 r.reject_reason = reason or "抽取审核驳回"
             db.commit()
         self._update_file_status(file_id, FileStatus.FAILED, reason or "抽取审核驳回")
+        self._update_extract_task_status(file_id, "rejected", reason or "抽取审核驳回")
 
     def _sync_synonyms(self, file_id: str, audit_type: str) -> None:
         """审核通过后回写同义词词典（Redis Hash）。

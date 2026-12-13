@@ -77,3 +77,11 @@ export function getPendingExportCount(docId: string) {
 export function linkEntities(docId: string, entityIds: string[]) {
   return post<Record<string, unknown>>(`/documents/${docId}/entity-links`, { entity_ids: entityIds })
 }
+
+export function getConflictsV2(docId: string) {
+  return get<{ entity_id: string; entity_name: string; disambiguation?: string | null; conflict_with?: string | null; tag?: string | null }[]>(`/knowledge/${docId}/extraction/conflicts-v2`)
+}
+
+export function resolveConflict(docId: string, entityId: string, action: 'merge' | 'delete') {
+  return post<{ entity_id: string; action: string; conflict_status: string }>(`/knowledge/${docId}/extraction/conflicts/${entityId}/resolve`, { action })
+}

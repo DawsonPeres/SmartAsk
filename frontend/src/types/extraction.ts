@@ -10,6 +10,9 @@ export interface EntityItem {
   img_url?: string | null
   video_url?: string | null
   fragment?: string | null
+  disambiguation?: string | null
+  conflict_status?: string | null
+  conflict_with?: string | null
 }
 
 export interface EntityDetailResp {
@@ -23,6 +26,10 @@ export interface EntityDetailResp {
   concept_name?: string | null
   fragment?: string | null
   review_status?: ReviewStatus
+  disambiguation?: string | null
+  conflict_status?: string | null
+  conflict_with?: string | null
+  relations?: RelationItem[]
 }
 
 export interface EntityAttributeItem {
@@ -52,9 +59,15 @@ export interface EntityUpdateReq {
 
 export interface RelationItem {
   relation_id: string
-  from: string
-  relation: string
-  to: string
+  relation_from?: string | null
+  relation_from_name?: string | null
+  relation_to?: string | null
+  relation_to_name?: string | null
+  relation_type?: string | null
+  relation_name?: string | null
+  relation?: string | null
+  from?: string | null
+  to?: string | null
 }
 
 export interface ConflictItem {
