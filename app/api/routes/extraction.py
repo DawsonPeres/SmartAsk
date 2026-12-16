@@ -29,6 +29,7 @@ from app.schemas.common import PageReq
 from app.schemas.extraction import (
     ConceptResp,
     ConflictItem,
+    EntityAttributesUpdateReq,
     EntityCreateReq,
     EntityUpdateReq,
     PendingExportCountResp,
@@ -158,6 +159,16 @@ def delete_extraction_entity(
     return ApiResponse.ok(ExtractService().delete_entity(entity_id))
 
 
+@router.put("/entities/{entity_id}/attributes", response_model=ApiResponse[dict])
+def update_extraction_entity_attributes(
+    doc_id: str,
+    entity_id: str,
+    req: EntityAttributesUpdateReq,
+) -> ApiResponse[dict]:
+    """全量更新实体属性（编辑/新增属性）。"""
+    return ApiResponse.ok(ExtractService().update_entity_attributes(entity_id, attributes=req.attributes))
+
+
 @router.get("/relations", response_model=ApiResponse[PageData[dict]])
 def extraction_relations(
     doc_id: str,
@@ -182,27 +193,42 @@ def update_extraction_relation(
     relation: Annotated[str | None, Body(embed=True)] = None,
     to: Annotated[str | None, Body(embed=True)] = None,
 ) -> ApiResponse[dict]:
-    """更新关系（ExtractService 未提供，直接操作 FileExtractionRelation）。"""
+    """更新关系三元组（from/to 为实体 entity_id，relation 为关系名）。
+
+    from/to 写 entity_id 并同步对应 *_name；relation 同步 relation_type + relation_name。
+    校验 from/to 实体属于当前 doc 文件。返回更新后的关系三元组。
+    """
     from app.connectors.mysql import SessionLocal
-    from app.core.exceptions import NotFoundError
-    from app.models.extraction import FileExtractionRelation
+    from app.core.exceptions import InvalidParamsError, NotFoundError
+    from app.models.extraction import FileExtractionEntity, FileExtractionRelation
     with SessionLocal() as db:
         row = db.get(FileExtractionRelation, relation_id)
         if row is None:
             raise NotFoundError(f"关系不存在: {relation_id}")
         if from_ is not None:
-            row.relation_from = from_
+            ent = db.get(FileExtractionEntity, from_)
+            if ent is None or ent.file_id != doc_id:
+                raise InvalidParamsError(f"源实体不属于当前文件: {from_}")
+            row.relation_from = ent.entity_id
+            row.relation_from_name = ent.entity_name
+        if to is not None:
+            ent = db.get(FileExtractionEntity, to)
+            if ent is None or ent.file_id != doc_id:
+                raise InvalidParamsError(f"目标实体不属于当前文件: {to}")
+            row.relation_to = ent.entity_id
+            row.relation_to_name = ent.entity_name
         if relation is not None:
             row.relation_type = relation
-        if to is not None:
-            row.relation_to = to
+            row.relation_name = relation
         db.commit()
         db.refresh(row)
         return ApiResponse.ok({
             "relation_id": row.relation_id,
             "from": row.relation_from,
-            "relation": row.relation_type or row.relation_name,
+            "from_name": row.relation_from_name,
+            "relation": row.relation_name or row.relation_type,
             "to": row.relation_to,
+            "to_name": row.relation_to_name,
         })
 
 

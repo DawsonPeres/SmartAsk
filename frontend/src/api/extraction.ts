@@ -85,3 +85,7 @@ export function getConflictsV2(docId: string) {
 export function resolveConflict(docId: string, entityId: string, action: 'merge' | 'delete') {
   return post<{ entity_id: string; action: string; conflict_status: string }>(`/knowledge/${docId}/extraction/conflicts/${entityId}/resolve`, { action })
 }
+
+export function updateEntityAttributes(docId: string, entityId: string, attributes: { name: string; value: string; type?: string | null }[]) {
+  return put<EntityDetailResp>(`/knowledge/${docId}/extraction/entities/${entityId}/attributes`, { attributes })
+}

@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 
 from app.connectors.langextract import lang_extract_client
 from app.connectors.llm import llm_client
@@ -623,15 +623,35 @@ class ExtractService:
         synonyms: list[str] | None = None,
         fragment: str | None = None,
     ) -> dict[str, Any]:
-        """更新实体字段，返回更新后的实体详情。"""
+        """更新实体字段，返回更新后的实体详情。
+
+        实体改名时同步更新关系表中 relation_from_name / relation_to_name，
+        保证审核界面关系列表与实体名一致。
+        """
         with SessionLocal() as db:
             entity = db.get(FileExtractionEntity, entity_id)
             if entity is None:
                 raise SmartAskError(ErrorCode.EXTRACTION_NOT_FOUND, f"实体不存在: {entity_id}")
+            renamed = False
             if entity_name is not None:
                 if not entity_name.strip():
                     raise InvalidParamsError("实体名称不能为空")
-                entity.entity_name = entity_name.strip()
+                new_name = entity_name.strip()
+                if new_name != entity.entity_name:
+                    renamed = True
+                    old_name = entity.entity_name
+                    entity.entity_name = new_name
+                    # 同步更新关系表的 *_name（作为源或目标的旧名 → 新名）
+                    db.execute(
+                        update(FileExtractionRelation)
+                        .where(FileExtractionRelation.relation_from == entity_id)
+                        .values(relation_from_name=new_name),
+                    )
+                    db.execute(
+                        update(FileExtractionRelation)
+                        .where(FileExtractionRelation.relation_to == entity_id)
+                        .values(relation_to_name=new_name),
+                    )
             if tag is not None:
                 entity.tag = tag.strip() or None
             if img_url is not None:
@@ -647,6 +667,44 @@ class ExtractService:
             db.commit()
             entity_id_out = entity.entity_id
         return self.entity_detail(entity_id_out)
+
+    def update_entity_attributes(
+        self,
+        entity_id: str,
+        attributes: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """全量替换实体的属性列表（编辑/新增属性）。
+
+        attributes: [{name, value, type?}]，名/值为空的条目跳过。
+        返回更新后的实体详情。
+        """
+        entity_id = str(entity_id or "").strip()
+        if not entity_id:
+            raise InvalidParamsError("entity_id 不能为空")
+        with SessionLocal() as db:
+            entity = db.get(FileExtractionEntity, entity_id)
+            if entity is None:
+                raise SmartAskError(ErrorCode.EXTRACTION_NOT_FOUND, f"实体不存在: {entity_id}")
+            db.execute(
+                delete(FileExtractionAttribute).where(FileExtractionAttribute.entity_id == entity_id),
+            )
+            for attr in (attributes or []):
+                if not isinstance(attr, dict):
+                    continue
+                attr_name = str(attr.get("name") or "").strip()
+                attr_value = str(attr.get("value") or "").strip()
+                if not attr_name:
+                    continue
+                db.add(FileExtractionAttribute(
+                    entity_id=entity_id,
+                    attr_name=attr_name,
+                    attr_type=str(attr.get("type") or "").strip() or None,
+                    attr_value=attr_value,
+                    review_status=ReviewStatus.PENDING.value,
+                ))
+            db.commit()
+        logger.info("[抽取] 更新实体 %s 的属性（共 %d 条）", entity_id, len(attributes or []))
+        return self.entity_detail(entity_id)
 
     def create_entity(
         self,
@@ -708,7 +766,7 @@ class ExtractService:
         return self.entity_detail(entity_id)
 
     def delete_entity(self, entity_id: str) -> dict[str, Any]:
-        """删除实体及其属性、关联关系。"""
+        """删除实体及其属性、关联关系（MySQL + 同步删除 Neo4j 节点与关系）。"""
         with SessionLocal() as db:
             entity = db.get(FileExtractionEntity, entity_id)
             if entity is None:
@@ -725,7 +783,19 @@ class ExtractService:
             )
             db.delete(entity)
             db.commit()
-        return {"deleted": True, "entity_id": entity_id, "file_id": file_id}
+        # 同步删除 Neo4j 节点（DETACH DELETE 一并删除关联关系），best-effort
+        neo4j_deleted = False
+        try:
+            from app.connectors.neo4j import neo4j_client
+            neo4j_client.execute_write(
+                "MATCH (n:KgmsEntity {entity_id: $eid}) DETACH DELETE n",
+                {"eid": entity_id},
+            )
+            neo4j_deleted = True
+            logger.info("[抽取] 删除实体 %s 并同步删除 Neo4j 节点", entity_id)
+        except Exception as exc:  # noqa: BLE001 - Neo4j 删除失败不阻断
+            logger.warning("删除 Neo4j 实体节点失败（忽略）: %s", exc)
+        return {"deleted": True, "entity_id": entity_id, "file_id": file_id, "neo4j_deleted": neo4j_deleted}
 
     def conflicts(self, file_id: str) -> list[dict[str, Any]]:
         """抽取冲突：新抽取实体与已有实体名称相似但非完全一致。
@@ -888,15 +958,26 @@ class ExtractService:
                 existing_keys.add((str(r.relation_from_name or ""), str(r.relation_name or r.relation_type or ""), str(r.relation_to_name or "")))
 
             created = 0
+            # 实体类型名判定：concept_name（若有）> tag（兜底）
+            def _entity_type_name(e: FileExtractionEntity) -> str:
+                cname = concept_by_id.get(e.concept_id or "") or ""
+                return cname.strip() or str(e.tag or "").strip()
+
+            valid_type_names = set(type_name_by_code.values())
             for rt in rel_types:
-                from_tname = type_name_by_code.get(rt.from_type or "")
-                to_tname = type_name_by_code.get(rt.to_type or "")
-                if not from_tname or not to_tname:
+                # 关系类型的 from_type/to_type 存的是 type_name（中文），也兼容 type_code
+                raw_from = str(rt.from_type or "").strip()
+                raw_to = str(rt.to_type or "").strip()
+                from_tname = type_name_by_code.get(raw_from) or raw_from
+                to_tname = type_name_by_code.get(raw_to) or raw_to
+                if from_tname not in valid_type_names or to_tname not in valid_type_names:
                     continue
                 rel_name = rt.relation_name or ""
-                # from 概念实体集合、to 概念实体集合
-                from_ents = [e for e in entities if concept_by_id.get(e.concept_id) == from_tname]
-                to_ents = [e for e in entities if concept_by_id.get(e.concept_id) == to_tname]
+                # from 类型实体集合、to 类型实体集合
+                from_ents = [e for e in entities if _entity_type_name(e) == from_tname]
+                to_ents = [e for e in entities if _entity_type_name(e) == to_tname]
+                if not from_ents or not to_ents:
+                    continue
                 for fe in from_ents:
                     for te in to_ents:
                         if fe.entity_id == te.entity_id:

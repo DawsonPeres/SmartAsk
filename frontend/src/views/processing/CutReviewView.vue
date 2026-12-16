@@ -350,12 +350,9 @@ async function doApprove(audit: 0 | 1, reason: string) {
     await approveCut(docId.value, { audit, reason })
     ElMessage.success(audit === 1 ? '审核已通过' : '已驳回')
     rejectVisible.value = false
-    // 刷新任务列表 + 详情状态
+    // 审核完成后自动关闭详情弹窗
+    detailVisible.value = false
     await loadTasks()
-    if (currentTask.value) {
-      const updated = tasks.value.find((t) => t.task_id === currentTask.value?.task_id)
-      if (updated) currentTask.value = updated
-    }
   } finally {
     approving.value = false
   }

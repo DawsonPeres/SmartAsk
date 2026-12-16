@@ -57,6 +57,11 @@ export function migrateSchema(migrationScript = '') {
   return post<Record<string, unknown>>('/knowledge/schema/migrate', { migration_script: migrationScript })
 }
 
+/** 全量同步 schema 实体类型/关系类型到 Neo4j SchemaMeta 节点（幂等） */
+export function syncSchemaToNeo4j() {
+  return post<{ entity_types: number; relation_types: number }>('/knowledge/schema/sync-neo4j')
+}
+
 /** Schema 链路（抽取规则配置用） */
 
 export function listLinks() {

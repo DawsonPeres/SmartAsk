@@ -307,12 +307,13 @@ class EntityService:
         return {"entities": entities, "relations": relations}
 
     def link_entities(self, from_entity_id: str, relation: str, to_entity_id: str) -> dict[str, Any]:
-        """实体间建关系（:REL {rel_type}）。"""
+        """实体间建关系（relationship type = 关系名，并保留 rel_type 属性）。"""
         if not from_entity_id or not relation or not to_entity_id:
             raise InvalidParamsError("from_entity_id / relation / to_entity_id 均不能为空")
+        safe_type = "`" + str(relation or "REL").replace("`", "") + "`"
         cypher = (
             "MATCH (s {entity_id: $from_id}), (o {entity_id: $to_id}) "
-            "MERGE (s)-[r:REL {rel_type: $rel_type}]->(o) "
+            f"MERGE (s)-[r:{safe_type} {{rel_type: $rel_type}}]->(o) "
             "ON CREATE SET r.relation_id = $relation_id, r.created_at = datetime() "
             "RETURN r.relation_id AS relation_id"
         )

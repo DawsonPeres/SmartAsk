@@ -107,3 +107,9 @@ class PendingExportCountResp(BaseModel):
     relation_count: int = Field(description="待审核关系数")
     attribute_count: int = Field(description="待审核属性数")
     total: int = Field(description="总数")
+
+
+class EntityAttributesUpdateReq(BaseModel):
+    """更新实体属性请求（全量替换）。"""
+
+    attributes: list[dict] = Field(default_factory=list, description="属性列表 [{name, value, type?}]")

@@ -9,7 +9,7 @@
 Neo4j 存储约定：
 - 实体统一挂公共标签 KgmsEntity，类型标签为中文实体类型名（反引号引用，如 `失效模式（故障现象）`）
 - 唯一键 canonical_key = f"{type_code}:{entity_name}"（跨类型全局唯一，由约束保证）
-- 关系统一 :REL + rel_type 属性（rel_type 为关系类型中文名）
+- 关系 relationship type = 关系名（中文）；rel_type 属性同步保留
 - 溯源链：(:Entity)-[:BELONGS_TO]->(:Slice)-[:PART_OF]->(:Document)
 """
 from __future__ import annotations
@@ -143,7 +143,8 @@ class GraphImportService:
             # 冲突校验为软校验：标记待复核但继续导入；实体重名则跳过重复项
 
         # 3) Schema 校验（目标类型必须在 graph_entity_type / graph_relation_type 中注册）
-        self._validate_schema(entity_mapping, relation_mapping, concept_mapping)
+        self._validate_schema(entity_mapping, relation_mapping, concept_mapping,
+                              entities=entities, relations=relations)
 
         # 4) 实体创建 / 属性更新
         created, updated = self._import_entities(file_id, entities, entity_mapping, concept_mapping, attributes)
@@ -167,6 +168,7 @@ class GraphImportService:
     def import_by_template(self, file_id: str, template: dict[str, Any] | None = None) -> dict[str, Any]:
         """按预置模板导入：默认使用 DEFAULT_ENTITY_TEMPLATE / DEFAULT_RELATION_TEMPLATE。"""
         logger.info("[图谱导入] 文件 %s 开始导入 Neo4j", file_id)
+        template = template or {}
         entity_template: dict[str, str] = dict(template.get("entity_template") or DEFAULT_ENTITY_TEMPLATE)
         relation_template: dict[str, str] = dict(template.get("relation_template") or DEFAULT_RELATION_TEMPLATE)
         config: dict[str, Any] = {
@@ -186,7 +188,7 @@ class GraphImportService:
         返回 True 表示已存在（需去重），False 表示不存在。
         """
         cypher = (
-            "MATCH (s {entity_id: $subject_id})-[r:REL {rel_type: $predicate}]->(o {entity_id: $object_id}) "
+            "MATCH (s {entity_id: $subject_id})-[r {rel_type: $predicate}]->(o {entity_id: $object_id}) "
             "WHERE r.source_doc_id = $doc_id OR r.source_doc_id IS NULL "
             "RETURN count(r) AS cnt"
         )
@@ -300,13 +302,13 @@ class GraphImportService:
         if entity_type:
             label = _quote_label(entity_type.strip())
             cypher = (
-                f"MATCH (s:KgmsEntity:{label})-[r:REL]->(o:KgmsEntity) "
+                f"MATCH (s:KgmsEntity:{label})-[r]->(o:KgmsEntity) WHERE r.rel_type IS NOT NULL "
                 "RETURN r.rel_type AS rel_type, count(r) AS count "
                 "ORDER BY count DESC LIMIT 200"
             )
         else:
             cypher = (
-                "MATCH (s:KgmsEntity)-[r:REL]->(o:KgmsEntity) "
+                "MATCH (s:KgmsEntity)-[r]->(o:KgmsEntity) WHERE r.rel_type IS NOT NULL "
                 "RETURN r.rel_type AS rel_type, count(r) AS count "
                 "ORDER BY count DESC LIMIT 200"
             )
@@ -358,7 +360,7 @@ class GraphImportService:
         where_clause = ("WHERE " + " AND ".join(where)) if where else ""
 
         base = (
-            "MATCH (s:KgmsEntity)-[r:REL]->(o:KgmsEntity) "
+            "MATCH (s:KgmsEntity)-[r]->(o:KgmsEntity) "
             f"{where_clause} "
         )
         try:
@@ -438,16 +440,43 @@ class GraphImportService:
         return entity_mapping, concept_mapping
 
     def _validate_schema(self, entity_mapping: dict[str, str], relation_mapping: dict[str, str],
-                         concept_mapping: dict[str, str]) -> None:
-        """Schema 校验：目标类型必须已在 graph_entity_type / graph_relation_type 注册。"""
+                         concept_mapping: dict[str, str],
+                         entities: list[FileExtractionEntity] | None = None,
+                         relations: list[FileExtractionRelation] | None = None) -> None:
+        """Schema 校验：目标类型必须已在 graph_entity_type / graph_relation_type 注册。
+
+        传入 entities/relations 时只校验**该文件实际会用到**的类型（按实体 tag /
+        关系类型解析），避免模板里未使用的类型（如「图片」）阻断导入。
+        """
         entity_types = {row.type_name for row in self.db.scalars(select(GraphEntityType)).all()}
         relation_types = {row.relation_name for row in self.db.scalars(select(GraphRelationType)).all()}
-        for target in set(entity_mapping.values()) | set(concept_mapping.values()):
-            if target and target not in entity_types:
-                raise SmartAskError(80003, f"目标实体类型未注册: {target}")
-        for target in set(relation_mapping.values()):
-            if target and target not in relation_types:
-                raise SmartAskError(80003, f"目标关系类型未注册: {target}")
+        if entities is not None:
+            actual_entity_targets: set[str] = set()
+            for e in entities:
+                t = entity_mapping.get(e.tag or "") or e.tag or "失效模式（故障现象）"
+                if t:
+                    actual_entity_targets.add(t)
+            for target in sorted(actual_entity_targets):
+                if target and target not in entity_types:
+                    # 降级：未注册的实体类型跳过该实体并告警，不阻断整体导入
+                    logger.warning("目标实体类型未注册，将跳过该类型实体: %s", target)
+        else:
+            for target in set(entity_mapping.values()) | set(concept_mapping.values()):
+                if target and target not in entity_types:
+                    logger.warning("目标实体类型未注册（模板项）: %s", target)
+        if relations is not None:
+            actual_rel_targets: set[str] = set()
+            for r in relations:
+                src = r.relation_type or r.relation_name or "unknown"
+                if src in relation_mapping:
+                    actual_rel_targets.add(relation_mapping[src])
+            for target in sorted(actual_rel_targets):
+                if target and target not in relation_types:
+                    logger.warning("目标关系类型未注册，将跳过该类型关系: %s", target)
+        else:
+            for target in set(relation_mapping.values()):
+                if target and target not in relation_types:
+                    logger.warning("目标关系类型未注册（模板项）: %s", target)
 
     def _dedupe_entities(self, entities: list[FileExtractionEntity]) -> list[dict[str, Any]]:
         """实体名归一化去重：同文件内重名实体与库内已存在实体。"""
@@ -495,13 +524,20 @@ class GraphImportService:
             concepts = list(db.scalars(select(FileExtractionConcept)).all())
             for c in concepts:
                 concept_types[c.concept_id] = concept_mapping.get(c.concept_name) or concept_mapping.get(c.concept_id) or ""
+        # 已注册 schema 实体类型（未注册的实体类型跳过，不阻断）
+        registered_types = {row.type_name for row in self.db.scalars(select(GraphEntityType)).all()}
         entity_types: dict[str, str] = {}
         for e in entities:
             type_name = self._resolve_entity_type(e, entity_mapping, concept_types)
+            if type_name not in registered_types:
+                logger.warning("实体类型未注册，跳过实体: %s (type=%s)", e.entity_name, type_name)
+                continue
             entity_types[e.entity_id] = type_name
             created += self._create_entity_node(e, type_name, attributes.get(type_name, []))
         # 属性更新（全部实体，含已存在的）
         for e in entities:
+            if e.entity_id not in entity_types:
+                continue
             updated += self._update_entity_attributes(e, attributes.get(entity_types.get(e.entity_id, ""), []))
         return created, updated
 
@@ -568,14 +604,25 @@ class GraphImportService:
 
     def _import_relations(self, file_id: str, relations: list[FileExtractionRelation],
                           relation_mapping: dict[str, str]) -> tuple[int, int]:
-        """关系创建。返回 (created, skipped)。"""
+        """关系创建。返回 (created, skipped)。
+
+        关系类型解析优先级：relation_mapping 映射 > schema 已注册关系名（直接用）> 跳过。
+        """
         created = 0
         skipped = 0
+        # schema 已注册的关系类型名（graph_relation_type.relation_name）
+        registered_relation_names: set[str] = {
+            row.relation_name for row in self.db.scalars(select(GraphRelationType)).all()
+        }
         for r in relations:
             source_type = r.relation_type or r.relation_name or "unknown"
-            target_type = relation_mapping.get(source_type) or source_type
-            if source_type not in relation_mapping:
-                # 未映射且不在模板中的关系跳过
+            if source_type in relation_mapping:
+                target_type = relation_mapping[source_type]
+            elif source_type in registered_relation_names:
+                # 已在 schema 注册的真实关系名（如 子部件/发生故障/根因部件），直接使用
+                target_type = source_type
+            else:
+                # 未映射且不在 schema 中的关系跳过
                 skipped += 1
                 continue
             if self._create_relation(r, target_type):
@@ -585,12 +632,17 @@ class GraphImportService:
         return created, skipped
 
     def _create_relation(self, r: FileExtractionRelation, rel_type: str) -> bool:
-        """创建关系 :REL {rel_type}，附带溯源（source_chunk_id / source_doc_id）。"""
+        """创建关系：relationship type = 关系名（与 schema/审核一致），并保留 rel_type 属性。
+
+        例：(:KgmsEntity)-[:`故障原因` {rel_type:'故障原因'}]->(:KgmsEntity)
+        """
         if not r.relation_from or not r.relation_to:
             return False
+        # relationship type 用关系名（中文用反引号安全引用）；同时保留 rel_type 属性向后兼容
+        safe_type = "`" + str(rel_type or "REL").replace("`", "") + "`"
         cypher = (
             "MATCH (s {entity_id: $from_id}), (o {entity_id: $to_id}) "
-            f"MERGE (s)-[r:{REL_TYPE_LABEL} {{rel_type: $rel_type}}]->(o) "
+            f"MERGE (s)-[r:{safe_type} {{rel_type: $rel_type}}]->(o) "
             "ON CREATE SET "
             "  r.relation_id = $relation_id, r.source_chunk_id = $source_chunk_id, "
             "  r.source_doc_id = $source_doc_id, r.created_at = datetime() "
@@ -644,7 +696,7 @@ class GraphImportService:
     def _find_relation(self, entity: dict[str, Any], rel_type: str) -> dict[str, Any] | None:
         """查找实体的指定类型关系（含反向）。返回 {from, to} 或 None。"""
         cypher = (
-            "MATCH (n {entity_id: $entity_id})-[r:REL {rel_type: $rel_type}]->(m) "
+            "MATCH (n {entity_id: $entity_id})-[r {rel_type: $rel_type}]->(m) "
             "RETURN n.entity_id AS from_id, m.entity_id AS to_id "
             "LIMIT 1"
         )
@@ -652,7 +704,7 @@ class GraphImportService:
         if rows:
             return {"from": rows[0].get("from_id"), "to": rows[0].get("to_id")}
         cypher = (
-            "MATCH (n {entity_id: $entity_id})<-[r:REL {rel_type: $rel_type}]-(m) "
+            "MATCH (n {entity_id: $entity_id})<-[r {rel_type: $rel_type}]-(m) "
             "RETURN m.entity_id AS from_id, n.entity_id AS to_id "
             "LIMIT 1"
         )

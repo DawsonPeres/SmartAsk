@@ -90,7 +90,7 @@ class Neo4jSchemaService:
         neo4j_rel_types: list[str] = []
         try:
             rows = self.client.execute_read(
-                f"MATCH ()-[r:{REL_TYPE_LABEL}]->() WHERE r.rel_type IS NOT NULL "
+                "MATCH ()-[r]->() WHERE r.rel_type IS NOT NULL "
                 "RETURN DISTINCT r.rel_type AS rel_type LIMIT 200"
             )
             neo4j_rel_types = [str(r["rel_type"]) for r in rows]
@@ -476,15 +476,30 @@ class Neo4jSchemaService:
         return int(rows[0]["updated"]) if rows else 0
 
     def _rename_relation_type(self, old: str, new: str) -> int:
-        """Neo4j 关系 rel_type 属性改名：old → new。"""
-        cypher = (
-            f"MATCH ()-[r:{REL_TYPE_LABEL}]->() "
-            "WHERE r.rel_type = $old "
-            "SET r.rel_type = $new "
-            "RETURN count(r) AS updated"
-        )
-        rows = self.client.execute_write(cypher, {"old": old, "new": new})
-        return int(rows[0]["updated"]) if rows else 0
+        """Neo4j 关系改名：relationship type 与 rel_type 属性同时改 old → new。"""
+        old_safe = "`" + str(old).replace("`", "") + "`"
+        new_safe = "`" + str(new).replace("`", "") + "`"
+        updated = 0
+        try:
+            # 以关系名作为 relationship type：重建为 new type 并继承原属性
+            rows = self.client.execute_write(
+                f"MATCH (a)-[r:{old_safe}]->(b) CREATE (a)-[r2:{new_safe}]->(b) "
+                "SET r2 = properties(r) SET r2.rel_type = $new DELETE r "
+                "RETURN count(r2) AS c",
+                {"new": new},
+            )
+            updated = int(rows[0]["c"]) if rows else 0
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("relationship type 改名失败（忽略）: %s", exc)
+        # 兜底：老数据若还有 rel_type 是 old 的（REL 统一标签的旧关系）只改属性
+        try:
+            self.client.execute_write(
+                "MATCH ()-[r]->() WHERE r.rel_type = $old AND type(r) <> $new SET r.rel_type = $new",
+                {"old": old, "new": new},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("rel_type 属性改名失败（忽略）: %s", exc)
+        return updated
 
     def _split_statements(self, content: str) -> list[str]:
         """按分号切分 Cypher 语句，去掉注释与空语句。"""
@@ -531,6 +546,30 @@ class Neo4jSchemaService:
             "target_property": m.target_property,
             "mapping_rule": m.mapping_rule,
         }
+
+    # ===================== 全量同步到 Neo4j =====================
+
+    def sync_all_to_neo4j(self) -> dict[str, Any]:
+        """全量同步 schema 实体类型/关系类型到 Neo4j SchemaMeta 节点（幂等）。
+
+        用于历史数据补同步 / 手动修复（API 增删改时已有单条同步）。
+        返回 {entity_types: n, relation_types: m}。
+        """
+        entity_types = list(
+            self.db.scalars(select(GraphEntityType).where(GraphEntityType.is_deleted == 0)).all()
+        )
+        relation_types = list(
+            self.db.scalars(select(GraphRelationType).where(GraphRelationType.is_deleted == 0)).all()
+        )
+        for row in entity_types:
+            self._sync_entity_type_to_neo4j(row)
+        for row in relation_types:
+            self._sync_relation_type_to_neo4j(row)
+        logger.info(
+            "[Schema同步] 全量同步到 Neo4j 完成：实体类型 %d、关系类型 %d",
+            len(entity_types), len(relation_types),
+        )
+        return {"entity_types": len(entity_types), "relation_types": len(relation_types)}
 
 
 neo4j_schema_service: Neo4jSchemaService = Neo4jSchemaService()

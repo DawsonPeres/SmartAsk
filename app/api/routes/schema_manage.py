@@ -165,6 +165,12 @@ def migrate_schema(
     return ApiResponse.ok(Neo4jSchemaService().migrate(migration_script))
 
 
+@router.post("/sync-neo4j", response_model=ApiResponse[dict])
+def sync_schema_to_neo4j() -> ApiResponse[dict]:
+    """全量同步 schema 实体类型/关系类型到 Neo4j SchemaMeta 节点（幂等）。"""
+    return ApiResponse.ok(Neo4jSchemaService().sync_all_to_neo4j())
+
+
 # ---------------------------------------------------------------------------
 # Schema 链路（抽取规则配置用）
 # ---------------------------------------------------------------------------

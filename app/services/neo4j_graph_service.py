@@ -1,7 +1,7 @@
 """Neo4j 图谱查询转发服务：多维度子图查询 + 实体搜索 + 双击下钻。
 
 统一封装 Cypher 查询（经 Neo4jClient 转发），兼容两类数据：
-- 抽取数据：节点带 entity_id、KgmsEntity 公共标签 + 中文类型标签，关系统一 :REL + rel_type + source_doc_id
+- 抽取数据：节点带 entity_id、KgmsEntity 公共标签 + 中文类型标签，关系 type = 关系名（rel_type 属性同步保留）+ source_doc_id
 - Neo4j 原生示例（Movie/Person）：原生标签 + 原生关系类型（ACTED_IN 等）
 
 节点唯一标识优先 entity_id，否则 elementId。
@@ -196,7 +196,7 @@ class Neo4jGraphService:
             rel_where += " AND coalesce(s.name, s.title) CONTAINS $kw"
             params["kw"] = keyword
         cypher = (
-            f"MATCH (s)-[r:REL {{source_doc_id: $file_id}}]->(o) "
+            f"MATCH (s)-[r {{source_doc_id: $file_id}}]->(o) "
             f"WHERE {rel_where} "
             "RETURN s ORDER BY coalesce(s.name, s.title) SKIP $skip LIMIT $limit"
         )
@@ -211,7 +211,7 @@ class Neo4jGraphService:
         count = len(items)
         try:
             count_rows = self.client.execute_read_raw(
-                f"MATCH (s)-[r:REL {{source_doc_id: $file_id}}]->(o) WHERE {rel_where} RETURN count(DISTINCT s) AS total",
+                f"MATCH (s)-[r {{source_doc_id: $file_id}}]->(o) WHERE {rel_where} RETURN count(DISTINCT s) AS total",
                 {"file_id": file_id, **({"kw": keyword} if keyword else {})},
             )
             count = int(count_rows[0].get("total") or 0) if count_rows else len(items)
@@ -269,7 +269,7 @@ class Neo4jGraphService:
         file_name = file.original_name if file else None
         # 按 source_doc_id 匹配 REL 关系；兼容原生关系（无 source_doc_id 不匹配）
         cypher = (
-            "MATCH (s)-[r:REL {source_doc_id: $file_id}]->(o) "
+            "MATCH (s)-[r {source_doc_id: $file_id}]->(o) "
             "RETURN s, r, o LIMIT $limit"
         )
         try:
@@ -312,9 +312,10 @@ class Neo4jGraphService:
         entities: dict[str, dict[str, Any]] = {}
         relations: dict[str, dict[str, Any]] = {}
         for row in rows:
-            n = row.get("n") if hasattr(row, "get") else row.get("n")
-            r = row.get("r") if hasattr(row, "get") else None
-            m = row.get("m") if hasattr(row, "get") else None
+            # 兼容不同 cypher 的列别名：n/m（默认）与 s/o（graph_by_task）
+            n = row.get("n") if row.get("n") is not None else row.get("s")
+            r = row.get("r")
+            m = row.get("m") if row.get("m") is not None else row.get("o")
             if n is not None:
                 node = self._node_to_dict(n)
                 entities[node["id"]] = node

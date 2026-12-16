@@ -3,6 +3,7 @@
     <PageHeader title="Schema 管理">
       <el-button :icon="Refresh" @click="loadAll">刷新</el-button>
       <el-button type="primary" :icon="Promotion" @click="openMigrateDialog">执行迁移</el-button>
+      <el-button type="success" :icon="Upload" :loading="syncingNeo4j" @click="syncToNeo4j">同步到 Neo4j</el-button>
     </PageHeader>
 
     <div class="page-card">
@@ -371,7 +372,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Refresh, Promotion } from '@element-plus/icons-vue'
+import { Plus, Delete, Refresh, Promotion, Upload } from '@element-plus/icons-vue'
 import { Network, type Edge, type Node as VisNode, type Options as VisOptions } from 'vis-network/standalone'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -387,6 +388,7 @@ import {
   listMappings,
   createMapping,
   migrateSchema,
+  syncSchemaToNeo4j,
   listLinks,
   createLink,
   updateLink,
@@ -949,6 +951,26 @@ async function submitMigrate() {
     /* 已提示 */
   } finally {
     migrateDialog.saving = false
+  }
+}
+
+/* ---------- 同步 schema 配置到 Neo4j ---------- */
+const syncingNeo4j = ref(false)
+
+async function syncToNeo4j() {
+  try {
+    await ElMessageBox.confirm(
+      '将把当前 schema 配置中的全部实体类型与关系类型同步写入 Neo4j（幂等）。是否继续？',
+      '同步到 Neo4j',
+      { type: 'info', confirmButtonText: '同步', cancelButtonText: '取消' },
+    )
+  } catch { return }
+  syncingNeo4j.value = true
+  try {
+    const res = await syncSchemaToNeo4j()
+    ElMessage.success(`已同步到 Neo4j：实体类型 ${res?.entity_types ?? 0} 个、关系类型 ${res?.relation_types ?? 0} 个`)
+  } catch { /* 已提示 */ } finally {
+    syncingNeo4j.value = false
   }
 }
 

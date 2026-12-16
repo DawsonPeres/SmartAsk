@@ -75,7 +75,7 @@
         </div>
 
         <!-- 主体：Tab 分区 -->
-        <el-tabs v-model="activeTab" class="detail-tabs">
+        <el-tabs v-model="activeTab" class="detail-tabs" @tab-change="onDetailTabChange">
           <!-- 实体：分类型 -->
           <el-tab-pane name="entities" label="实体">
             <div class="entity-layout">
@@ -102,26 +102,75 @@
               <div class="entity-detail-panel">
                 <EmptyState v-if="!activeEntity" description="点击左侧实体查看详情" :image-size="50" />
                 <div v-else class="entity-detail">
-                  <div class="detail-name">{{ activeEntity.name }}
+                  <div class="detail-name">
+                    <span>{{ activeEntity.name }}</span>
                     <el-tag v-if="activeEntity.conflict_status === 'conflict'" size="small" type="danger">冲突</el-tag>
+                    <el-button type="primary" size="small" plain :loading="renamingEntity" @click="openEntityRename">编辑名称</el-button>
+                    <el-button type="danger" size="small" plain :loading="deletingEntity" @click="removeEntity">删除实体</el-button>
                   </div>
                   <div class="detail-meta">
                     <el-tag v-if="activeEntity.tag" size="small" type="info">{{ activeEntity.tag }}</el-tag>
                     <el-tag v-if="activeEntity.disambiguation" size="small" type="warning">消歧项：{{ activeEntity.disambiguation }}</el-tag>
                   </div>
 
-                  <!-- 属性表单 -->
-                  <div class="sub-title">属性</div>
-                  <el-table :data="activeEntity.attributes || []" border size="small">
+                  <!-- 属性表单（可编辑 + 可添加） -->
+                  <div class="sub-title" style="display:flex;align-items:center;gap:8px;">
+                    <span>属性</span>
+                    <el-button size="small" type="primary" plain :disabled="attrEditing" @click="startEditAttrs">编辑属性</el-button>
+                  </div>
+                  <el-table v-if="!attrEditing" :data="activeEntity.attributes || []" border size="small">
                     <el-table-column prop="name" label="属性名" min-width="100" />
                     <el-table-column prop="value" label="属性值" min-width="160" show-overflow-tooltip />
                   </el-table>
-                  <EmptyState v-if="!(activeEntity.attributes || []).length" description="暂无属性" :image-size="40" />
+                  <EmptyState v-if="!attrEditing && !(activeEntity.attributes || []).length" description="暂无属性" :image-size="40" />
+
+                  <template v-else>
+                    <div v-for="(row, idx) in attrDraft" :key="idx" class="attr-edit-row">
+                      <el-input v-model="row.name" placeholder="属性名" size="small" style="width: 160px" />
+                      <el-input v-model="row.value" placeholder="属性值" size="small" style="flex: 1" />
+                      <el-button link type="danger" size="small" @click="attrDraft.splice(idx, 1)">删除</el-button>
+                    </div>
+                    <div class="attr-edit-actions">
+                      <el-button size="small" @click="addAttrRow()">新增一行</el-button>
+                      <el-select
+                        v-model="attrPick"
+                        size="small"
+                        clearable
+                        filterable
+                        placeholder="从该类型属性中选择添加"
+                        style="width: 220px"
+                        @change="onPickAttr"
+                      >
+                        <el-option
+                          v-for="a in typeAttributeDefs"
+                          :key="a.attribute_name"
+                          :value="a.attribute_name"
+                          :label="a.attribute_name"
+                        />
+                      </el-select>
+                      <div style="flex:1" />
+                      <el-button size="small" @click="attrEditing = false">取消</el-button>
+                      <el-button size="small" type="primary" :loading="savingAttrs" @click="saveAttrs">保存属性</el-button>
+                    </div>
+                  </template>
 
                   <!-- 该实体关系拓扑 -->
                   <div class="sub-title">关系拓扑（可编辑）</div>
                   <div ref="entityGraphRef" class="graph-canvas"></div>
                   <EmptyState v-if="!entityRelCount" description="该实体暂无关系" :image-size="40" />
+
+                  <!-- 该实体关系列表（可编辑/删除，与关系审核同步） -->
+                  <el-table v-if="activeEntityRelations.length" :data="activeEntityRelations" border size="small" class="mt-8">
+                    <el-table-column prop="relation_from_name" label="源实体" min-width="110" show-overflow-tooltip />
+                    <el-table-column prop="relation_name" label="关系" min-width="90" />
+                    <el-table-column prop="relation_to_name" label="目标实体" min-width="110" show-overflow-tooltip />
+                    <el-table-column label="操作" width="110" align="center">
+                      <template #default="{ row }">
+                        <el-button link type="primary" size="small" @click="openRelationEdit(row)">编辑</el-button>
+                        <el-button link type="danger" size="small" @click="removeRelation(row)">删除</el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
 
                   <!-- 冲突裁决 -->
                   <div v-if="activeEntity.conflict_status === 'conflict'" class="conflict-actions">
@@ -145,8 +194,9 @@
                   <el-table-column prop="relation_from_name" label="源实体" min-width="120" />
                   <el-table-column prop="relation_name" label="关系" min-width="120" />
                   <el-table-column prop="relation_to_name" label="目标实体" min-width="120" />
-                  <el-table-column label="操作" width="80" align="center">
+                  <el-table-column label="操作" width="120" align="center">
                     <template #default="{ row }">
+                      <el-button link type="primary" size="small" @click="openRelationEdit(row)">编辑</el-button>
                       <el-button link type="danger" size="small" @click="removeRelation(row)">删除</el-button>
                     </template>
                   </el-table-column>
@@ -175,6 +225,45 @@
       </div>
     </el-dialog>
 
+    <!-- 编辑实体名称弹窗 -->
+    <el-dialog v-model="renameVisible" title="编辑实体名称" width="460px" destroy-on-close>
+      <el-form label-width="90px" @submit.prevent>
+        <el-form-item label="实体名称" required>
+          <el-input v-model="renameForm.name" placeholder="请输入实体名称" maxlength="255" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="renameVisible = false">取消</el-button>
+        <el-button type="primary" :loading="renamingEntity" @click="submitRename">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 编辑关系弹窗 -->
+    <el-dialog v-model="relEditVisible" title="编辑关系" width="560px" destroy-on-close>
+      <el-form label-width="90px">
+        <el-form-item label="源实体" required>
+          <el-select v-model="relEditForm.from" filterable placeholder="选择源实体" style="width: 100%" @change="onRelEditFromChange">
+            <el-option v-for="e in entities" :key="e.entity_id" :value="e.entity_id" :label="`${e.entity_name}（${e.tag || '未分类'}）`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关系" required>
+          <el-select v-model="relEditForm.relation" filterable placeholder="选择该实体类型相关的 schema 关系" style="width: 100%" @change="onRelEditRelationChange">
+            <el-option v-for="r in relationOptionsForFrom" :key="r.relation_name" :value="r.relation_name" :label="`${r.relation_name}（${r.from_type || '-'} → ${r.to_type || '-'}）`" />
+          </el-select>
+          <div v-if="!relationOptionsForFrom.length" class="text-secondary" style="font-size:12px">该实体类型暂无相关的 schema 关系</div>
+        </el-form-item>
+        <el-form-item label="目标实体" required>
+          <el-select v-model="relEditForm.to" filterable placeholder="选择可连接的目标实体" style="width: 100%">
+            <el-option v-for="e in relationTargetOptions" :key="e.entity_id" :value="e.entity_id" :label="`${e.entity_name}（${e.tag || '未分类'}）`" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="relEditVisible = false">取消</el-button>
+        <el-button type="primary" :loading="relEditSaving" @click="submitRelationEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 驳回原因弹窗 -->
     <el-dialog v-model="rejectVisible" title="审核驳回" width="480px">
       <el-input v-model="rejectReason" type="textarea" :rows="4" placeholder="请输入驳回原因" />
@@ -194,7 +283,9 @@ import { Network, type Node as VisNode, type Edge as VisEdge, type Options as Vi
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { listProcessTasks } from '@/api/process'
-import { listEntities, getEntityDetail, listRelations, deleteRelation, getConflictsV2, resolveConflict, approveExtraction } from '@/api/extraction'
+import { listEntities, getEntityDetail, listRelations, deleteRelation, deleteEntity, getConflictsV2, resolveConflict, approveExtraction, updateEntityAttributes, updateRelation, updateEntity } from '@/api/extraction'
+import { getSchema } from '@/api/schema'
+import type { EntityTypeResp, AttributeDef, RelationTypeResp } from '@/types/schema'
 import type { ProcessTaskResp } from '@/types/process'
 import type { EntityItem, EntityDetailResp, RelationItem } from '@/types/extraction'
 
@@ -210,6 +301,61 @@ const activeTab = ref('entities')
 
 const stats = reactive<{ entities: number; relations: number; conflicts: number }>({ entities: 0, relations: 0, conflicts: 0 })
 
+/* ---------- 关系拓扑图配色 & 选项（对齐 SchemaManageView 的关系拓扑图） ---------- */
+const SCHEMA_PALETTE = ['#5B8FF9', '#61DDAA', '#65789B', '#F6BD16', '#7262FD', '#78D3F8', '#9661BC', '#F6903D', '#008685', '#F08BB4']
+const schemaColorMap = new Map<string, string>()
+function schemaColorFor(tag: string): string {
+  if (!schemaColorMap.has(tag)) schemaColorMap.set(tag, SCHEMA_PALETTE[schemaColorMap.size % SCHEMA_PALETTE.length])
+  return schemaColorMap.get(tag) || '#5B8FF9'
+}
+const graphOptions: VisOptions = {
+  autoResize: true,
+  layout: { improvedLayout: true },
+  physics: {
+    stabilization: { iterations: 150, fit: true },
+    forceAtlas2Based: {
+      gravitationalConstant: -80,
+      centralGravity: 0.02,
+      springLength: 250,
+      springConstant: 0.08,
+      avoidOverlap: 1,
+    },
+  },
+  interaction: { hover: true, tooltipDelay: 150, dragNodes: true, dragView: true, zoomView: true },
+  nodes: { shape: 'box', font: { face: 'Microsoft YaHei' } },
+}
+/** 节点标签截断：默认只展示 7 个字，其余缩略；title 在 hover 时显示完整名称 */
+function truncateLabel(name: string, max = 7): string {
+  const t = String(name || '')
+  return t.length > max ? t.slice(0, max) + '…' : t
+}
+function graphNode(name: string, nodeId?: string): VisNode {
+  return {
+    id: nodeId ?? name,
+    label: truncateLabel(name),
+    title: name,
+    shape: 'box' as const,
+    color: { background: schemaColorFor(name), border: '#fff', highlight: { background: '#f56c6c', border: '#f56c6c' } },
+    font: { color: '#fff', size: 13, face: 'Microsoft YaHei' },
+    widthConstraint: { maximum: 160 },
+    margin: { top: 8, bottom: 8, left: 10, right: 10 },
+  }
+}
+function graphEdge(from: string, to: string, label: string, idx: number): VisEdge {
+  return {
+    id: 'grel' + idx,
+    from,
+    to,
+    label,
+    arrows: { to: { enabled: true, scaleFactor: 0.8 } },
+    color: { color: '#9ca6b5', highlight: '#f56c6c' },
+    font: { color: '#606266', size: 12, face: 'Microsoft YaHei', strokeWidth: 0, background: '#ffffff' },
+    smooth: { enabled: true, type: 'dynamic', roundness: 0.5 },
+    selfReferenceSize: 32,
+  }
+}
+
+
 const entityFilter = ref('')
 const entities = ref<EntityItem[]>([])
 const entityLoading = ref(false)
@@ -217,6 +363,23 @@ const activeEntityId = ref('')
 const activeEntity = ref<EntityDetailResp | null>(null)
 const entityRelCount = ref(0)
 const resolving = ref(false)
+const deletingEntity = ref(false)
+/* ---------- 实体名称修改 ---------- */
+const renameVisible = ref(false)
+const renamingEntity = ref(false)
+const renameForm = reactive<{ name: string }>({ name: '' })
+/* ---------- 实体属性编辑 ---------- */
+const attrEditing = ref(false)
+const attrDraft = ref<{ name: string; value: string; type?: string | null }[]>([])
+const attrPick = ref<string>('')
+const savingAttrs = ref(false)
+const schemaEntityTypes = ref<EntityTypeResp[]>([])
+const typeAttributeDefs = computed<AttributeDef[]>(() => {
+  const t = activeEntity.value?.tag || ''
+  if (!t) return []
+  const et = schemaEntityTypes.value.find((x) => x.type_name === t)
+  return (et?.attributes || []) as AttributeDef[]
+})
 
 const relations = ref<RelationItem[]>([])
 const relationLoading = ref(false)
@@ -285,6 +448,25 @@ async function loadTasks() {
   }
 }
 
+function onDetailTabChange(name: string | number) {
+  // tab 切换后容器才可见 → nextTick 后重绘并 fit（修复拓扑图聚集左上角）
+  if (name === 'relations') {
+    nextTick(() => {
+      setTimeout(() => {
+        allNetwork?.redraw()
+        allNetwork?.fit()
+      }, 50)
+    })
+  } else if (name === 'entities') {
+    nextTick(() => {
+      setTimeout(() => {
+        entityNetwork?.redraw()
+        entityNetwork?.fit()
+      }, 50)
+    })
+  }
+}
+
 async function openTaskDetail(task: ProcessTaskResp) {
   currentTask.value = task
   docId.value = task.file_id || ''
@@ -296,7 +478,7 @@ async function openTaskDetail(task: ProcessTaskResp) {
   relations.value = []
   conflicts.value = []
   stats.entities = stats.relations = stats.conflicts = 0
-  await Promise.all([loadEntities(), loadRelations(), loadConflicts()])
+  await Promise.all([loadEntities(), loadRelations(), loadConflicts(), loadSchemaTypes()])
 }
 
 async function loadEntities() {
@@ -314,38 +496,118 @@ async function loadEntities() {
 
 async function selectEntity(item: EntityItem) {
   activeEntityId.value = item.entity_id
-  activeEntity.value = null
+  attrEditing.value = false
+  attrDraft.value = []
   try {
     const detail = await getEntityDetail(docId.value, item.entity_id)
+    // 不把 activeEntity 置空：避免 v-else 分支卸载重建容器 DOM（旧 Network 指向废弃 canvas 导致空白）
+    // 切换实体时销毁旧 entityNetwork，下一次 renderEntityGraph 用新容器重建
+    if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
     activeEntity.value = detail
     await renderEntityGraph(detail)
   } catch { /* 已提示 */ }
 }
 
+/* ---------- 实体属性编辑函数 ---------- */
+const schemaRelationTypes = ref<RelationTypeResp[]>([])
+
+async function loadSchemaTypes() {
+  if (schemaEntityTypes.value.length && schemaRelationTypes.value.length) return
+  try {
+    const res = await getSchema()
+    schemaEntityTypes.value = (res as { entity_types?: EntityTypeResp[] }).entity_types || []
+    schemaRelationTypes.value = (res as { relation_types?: RelationTypeResp[] }).relation_types || []
+  } catch { /* 已提示 */ }
+}
+
+function startEditAttrs() {
+  if (!activeEntity.value) return
+  attrDraft.value = (activeEntity.value.attributes || []).map((a) => ({ name: a.name, value: a.value, type: a.type || null }))
+  attrPick.value = ''
+  attrEditing.value = true
+  loadSchemaTypes()
+}
+
+function addAttrRow() {
+  attrDraft.value.push({ name: '', value: '', type: null })
+}
+
+function onPickAttr(name: string) {
+  if (!name) return
+  if (attrDraft.value.some((r) => r.name === name)) {
+    ElMessage.info(`已存在属性「${name}」`)
+    attrPick.value = ''
+    return
+  }
+  const def = typeAttributeDefs.value.find((d) => d.attribute_name === name)
+  attrDraft.value.push({ name, value: '', type: def?.attribute_type || null })
+  attrPick.value = ''
+}
+
+async function saveAttrs() {
+  if (!docId.value || !activeEntity.value) return
+  savingAttrs.value = true
+  try {
+    const payload = attrDraft.value
+      .map((r) => ({ name: (r.name || '').trim(), value: (r.value || '').trim(), type: r.type || null }))
+      .filter((r) => r.name)
+    const detail = await updateEntityAttributes(docId.value, activeEntity.value.entity_id, payload)
+    activeEntity.value = detail
+    attrEditing.value = false
+    ElMessage.success('属性已保存')
+    await loadEntities()
+  } catch { /* 已提示 */ } finally {
+    savingAttrs.value = false
+  }
+}
+
 async function renderEntityGraph(detail: EntityDetailResp) {
-  entityNetwork?.destroy()
-  entityNetwork = null
   entityRelCount.value = 0
   const rels = (detail.relations || []) as RelationItem[]
-  if (!rels.length) return
+  if (!rels.length) {
+    if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
+    return
+  }
   entityRelCount.value = rels.length
   await nextTick()
   if (!entityGraphRef.value) return
   const nodes: VisNode[] = []
   const edges: VisEdge[] = []
-  const nodeMap = new Map<string, string>()
-  const selfId = detail.entity_id || detail.name
-  nodeMap.set(selfId, selfId)
-  nodes.push({ id: selfId, label: detail.name || '实体', color: '#4176e6', font: { color: '#fff' } })
-  rels.forEach((r) => {
-    const from = r.relation_from_name || r.relation_from || '未知'
-    const to = r.relation_to_name || r.relation_to || '未知'
-    if (!nodeMap.has(from)) { nodeMap.set(from, from); nodes.push({ id: from, label: from, color: '#92b3f0' }) }
-    if (!nodeMap.has(to)) { nodeMap.set(to, to); nodes.push({ id: to, label: to, color: '#92b3f0' }) }
-    edges.push({ from: from, to: to, label: r.relation_name || r.relation_type || '', arrows: 'to' })
+  // 节点 id 统一用 entity_id（避免同名 name 重复 id 导致 vis-network 抛错：Cannot add item ... already exists）
+  const nodeMap = new Map<string, true>()
+  const addNode = (id: string, label: string) => {
+    if (!id || nodeMap.has(id)) return
+    nodeMap.set(id, true)
+    nodes.push(graphNode(label, id))
+  }
+  const selfId = detail.entity_id || detail.name || ''
+  addNode(selfId, detail.name || '实体')
+  rels.forEach((r, i) => {
+    const fromId = r.relation_from || r.relation_from_name || '未知'
+    const toId = r.relation_to || r.relation_to_name || '未知'
+    addNode(fromId, r.relation_from_name || r.relation_from || '未知')
+    addNode(toId, r.relation_to_name || r.relation_to || '未知')
+    edges.push(graphEdge(fromId, toId, r.relation_name || r.relation_type || '', i))
   })
-  const options: VisOptions = { physics: false, edges: { smooth: true }, interaction: { dragNodes: true } }
-  entityNetwork = new Network(entityGraphRef.value, { nodes, edges }, options)
+  try {
+    // 若旧 entityNetwork 的 canvas 已不在当前容器内（容器被重建）→ 销毁重建
+    if (entityNetwork) {
+      const c = entityGraphRef.value.querySelector('canvas')
+      if (!c) { entityNetwork.destroy(); entityNetwork = null }
+    }
+    if (!entityNetwork) {
+      entityNetwork = new Network(entityGraphRef.value, { nodes, edges }, graphOptions)
+      entityNetwork.on('dragEnd', () => entityNetwork?.redraw())
+      entityNetwork.on('stabilizationIterationsDone', () => {
+        entityNetwork?.fit()
+      })
+    } else {
+      entityNetwork.setData({ nodes, edges })
+    }
+    setTimeout(() => { entityNetwork?.redraw(); entityNetwork?.fit() }, 60)
+  } catch (err) {
+    console.error('[抽取审核] 实体关系图渲染失败:', err)
+  }
 }
 
 async function loadRelations() {
@@ -362,22 +624,129 @@ async function loadRelations() {
 }
 
 async function renderAllGraph() {
-  allNetwork?.destroy()
-  allNetwork = null
-  await nextTick()
   if (!allGraphRef.value) return
   const nodes: VisNode[] = []
   const edges: VisEdge[] = []
   const nodeMap = new Map<string, boolean>()
-  relations.value.forEach((r) => {
-    const from = r.relation_from_name || r.relation_from || '未知'
-    const to = r.relation_to_name || r.relation_to || '未知'
-    if (!nodeMap.has(from)) { nodeMap.set(from, true); nodes.push({ id: from, label: from, color: '#92b3f0' }) }
-    if (!nodeMap.has(to)) { nodeMap.set(to, true); nodes.push({ id: to, label: to, color: '#92b3f0' }) }
-    edges.push({ from, to, label: r.relation_name || r.relation_type || '', arrows: 'to' })
+  const addNode = (id: string, label: string) => {
+    if (!id || nodeMap.has(id)) return
+    nodeMap.set(id, true)
+    nodes.push(graphNode(label, id))
+  }
+  relations.value.forEach((r, i) => {
+    const fromId = r.relation_from || r.relation_from_name || '未知'
+    const toId = r.relation_to || r.relation_to_name || '未知'
+    addNode(fromId, r.relation_from_name || r.relation_from || '未知')
+    addNode(toId, r.relation_to_name || r.relation_to || '未知')
+    edges.push(graphEdge(fromId, toId, r.relation_name || r.relation_type || '', i))
   })
-  const options: VisOptions = { physics: { enabled: true }, edges: { smooth: true }, interaction: { dragNodes: true } }
-  allNetwork = new Network(allGraphRef.value, { nodes, edges }, options)
+  await nextTick()
+  try {
+    if (!allNetwork) {
+      allNetwork = new Network(allGraphRef.value, { nodes, edges }, graphOptions)
+      allNetwork.on('dragEnd', () => allNetwork?.redraw())
+      allNetwork.on('stabilizationIterationsDone', () => {
+        allNetwork?.fit()
+      })
+    } else {
+      allNetwork.setData({ nodes, edges })
+    }
+    // 仅当 relations tab 可见时才 fit（隐藏时容器 0 尺寸会聚集左上角）
+    if (activeTab.value === 'relations') {
+      setTimeout(() => { allNetwork?.redraw(); allNetwork?.fit() }, 60)
+    }
+  } catch (err) {
+    console.error('[抽取审核] 全任务关系图渲染失败:', err)
+  }
+}
+
+/* ---------- 关系编辑（源实体 → 关系 → 目标实体） ---------- */
+const relEditVisible = ref(false)
+const relEditSaving = ref(false)
+const relEditForm = reactive<{ relation_id: string; from: string; relation: string; to: string }>({
+  relation_id: '', from: '', relation: '', to: '',
+})
+
+/** 当前实体相关的关系（从全局 relations 过滤，与关系审核界面共享同一份数据 → 修改后自动同步） */
+const activeEntityRelations = computed<RelationItem[]>(() => {
+  const eid = activeEntity.value?.entity_id || activeEntityId.value
+  if (!eid) return []
+  return relations.value.filter((r) => (r.relation_from || '') === eid || (r.relation_to || '') === eid)
+})
+
+/** 源实体（by id）→ 该实体类型（tag）相关的 schema 关系 */
+const relationOptionsForFrom = computed<RelationTypeResp[]>(() => {
+  const ent = entities.value.find((e) => e.entity_id === relEditForm.from)
+  const tag = (ent?.tag || '').trim()
+  if (!tag) return schemaRelationTypes.value
+  return schemaRelationTypes.value.filter((r) => {
+    const ft = (r.from_type || '').trim()
+    const tt = (r.to_type || '').trim()
+    return ft === tag || tt === tag
+  })
+})
+
+/** 可选目标实体：实体 tag 匹配当前选中关系的 to_type（或 from_type） */
+const relationTargetOptions = computed<EntityItem[]>(() => {
+  const rt = schemaRelationTypes.value.find((r) => r.relation_name === relEditForm.relation)
+  const targetType = (rt?.to_type || '').trim()
+  if (!targetType) return entities.value
+  const matched = entities.value.filter((e) => (e.tag || '').trim() === targetType)
+  return matched.length ? matched : entities.value
+})
+
+function openRelationEdit(row: RelationItem) {
+  relEditForm.relation_id = row.relation_id
+  relEditForm.from = row.relation_from || ''
+  relEditForm.relation = row.relation_name || row.relation_type || ''
+  relEditForm.to = row.relation_to || ''
+  relEditVisible.value = true
+  loadSchemaTypes()
+}
+
+function onRelEditFromChange() {
+  // 源实体变更：关系选项也许失效
+  const opt = relationOptionsForFrom.value
+  if (!opt.some((r) => r.relation_name === relEditForm.relation)) {
+    relEditForm.relation = ''
+  }
+}
+
+function onRelEditRelationChange() {
+  // 关系的 to_type 变化 → 目标实体过滤；不在选项里则清空
+  const opts = relationTargetOptions.value
+  if (relEditForm.to && !opts.some((e) => e.entity_id === relEditForm.to)) {
+    relEditForm.to = ''
+  }
+}
+
+async function submitRelationEdit() {
+  if (!docId.value) return
+  if (!relEditForm.from || !relEditForm.relation || !relEditForm.to) {
+    ElMessage.warning('请选择源实体、关系、目标实体')
+    return
+  }
+  relEditSaving.value = true
+  try {
+    await updateRelation(docId.value, relEditForm.relation_id, {
+      from: relEditForm.from,
+      relation: relEditForm.relation,
+      to: relEditForm.to,
+    })
+    ElMessage.success('关系已更新')
+    relEditVisible.value = false
+    await loadRelations()           // 重拉关系 → renderAllGraph（全任务图）+ activeEntityRelations
+    // 重新拉当前实体详情（relations 已变）→ 重渲染实体拓扑图
+    if (activeEntity.value) {
+      const fresh = await getEntityDetail(docId.value, activeEntity.value.entity_id)
+      if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
+      activeEntity.value = fresh
+      await renderEntityGraph(fresh)
+    }
+    await loadEntities()
+  } catch { /* 已提示 */ } finally {
+    relEditSaving.value = false
+  }
 }
 
 async function removeRelation(row: RelationItem) {
@@ -388,7 +757,12 @@ async function removeRelation(row: RelationItem) {
     await deleteRelation(docId.value, row.relation_id)
     ElMessage.success('关系已删除')
     await loadRelations()
-    if (activeEntity.value) await renderEntityGraph(activeEntity.value)
+    if (activeEntity.value) {
+      const fresh = await getEntityDetail(docId.value, activeEntity.value.entity_id)
+      if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
+      activeEntity.value = fresh
+      await renderEntityGraph(fresh)
+    }
   } catch { /* 已提示 */ }
 }
 
@@ -401,6 +775,59 @@ async function loadConflicts() {
     stats.conflicts = conflicts.value.length
   } finally {
     conflictLoading.value = false
+  }
+}
+
+function openEntityRename() {
+  if (!activeEntity.value) return
+  renameForm.name = activeEntity.value.name || ''
+  renameVisible.value = true
+}
+
+async function submitRename() {
+  if (!docId.value || !activeEntity.value) return
+  const newName = (renameForm.name || '').trim()
+  if (!newName) {
+    ElMessage.warning('请输入实体名称')
+    return
+  }
+  renamingEntity.value = true
+  try {
+    const detail = await updateEntity(docId.value, activeEntity.value.entity_id, { entity_name: newName })
+    // 后端已同步关系表的 relation_from_name / relation_to_name
+    activeEntity.value = detail
+    renameVisible.value = false
+    // 刷新实体列表 + 关系列表（关系 *_name 已更新）→ 拓扑图同步
+    await loadEntities()
+    await loadRelations()
+    if (activeEntity.value) {
+      const fresh = await getEntityDetail(docId.value, activeEntity.value.entity_id)
+      if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
+      activeEntity.value = fresh
+      await renderEntityGraph(fresh)
+    }
+    ElMessage.success('实体名称已更新，关系已同步')
+  } catch { /* 已提示 */ } finally {
+    renamingEntity.value = false
+  }
+}
+
+async function removeEntity() {
+  if (!docId.value || !activeEntity.value) return
+  try {
+    await ElMessageBox.confirm(`确认删除实体「${activeEntity.value.name}」吗？其属性与关联关系也会一并删除。`, '删除实体', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch { return }
+  deletingEntity.value = true
+  try {
+    await deleteEntity(docId.value, activeEntity.value.entity_id)
+    ElMessage.success('实体已删除')
+    activeEntity.value = null
+    activeEntityId.value = ''
+    await Promise.all([loadEntities(), loadRelations(), loadConflicts()])
+  } catch { /* 已提示 */ } finally {
+    deletingEntity.value = false
   }
 }
 
@@ -446,11 +873,9 @@ async function doApprove(audit: 0 | 1, reason: string) {
     await approveExtraction(docId.value, { audit, reason })
     ElMessage.success(audit === 1 ? '审核已通过' : '已驳回')
     rejectVisible.value = false
+    // 审核完成后自动关闭详情弹窗
+    detailVisible.value = false
     await loadTasks()
-    if (currentTask.value) {
-      const updated = tasks.value.find((t) => t.task_id === currentTask.value?.task_id)
-      if (updated) currentTask.value = updated
-    }
   } finally {
     approving.value = false
   }
@@ -659,5 +1084,18 @@ onMounted(loadTasks)
 }
 .mt-16 {
   margin-top: 16px;
+}
+.attr-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.attr-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 </style>

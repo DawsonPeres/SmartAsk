@@ -22,8 +22,14 @@ from app.core.logging import get_logger
 
 logger: logging.Logger = get_logger("connectors.langextract")
 
-# 关系抽取项在 langextract 中 extraction_class 固定为「关系」
+# 关系抽取项 extraction_class：中标「关系」，LLM 也可能输出 relation/三元组 等
 _RELATION_CLASS = "关系"
+_RELATION_CLASSES = {"关系", "relation", "relations", "关系三元组", "三元组", "relationship"}
+# 关系三元组的字段名（LLM 误把字段名当 extraction_class/实体类型时，作为噪声丢弃）
+_RELATION_FIELD_NAMES = {
+    "target", "source", "relation", "extraction_class", "relation_type",
+    "from", "to", "head", "tail", "主体", "客体", "关系类型", "实体",
+}
 
 def _load_langextract() -> Any:
     """懒加载 langextract 模块，缺失时抛出带安装指引的 SmartAskError。
@@ -155,10 +161,16 @@ class LangExtractClient:
                 char_start = getattr(ci, "start_pos", None)
                 char_end = getattr(ci, "end_pos", None)
 
-            if cls == _RELATION_CLASS:
+            # 关系类：extraction_class 为「关系」/relation/三元组 等（不区分大小写）
+            if cls.strip().lower() in {c.lower() for c in _RELATION_CLASSES}:
                 rel = self._relation_from_item(attrs, text)
                 if rel is not None:
                     relations.append(rel)
+                continue
+
+            # 噪声过滤：extraction_class 是三元组字段名（relation/target/source/extraction_class 等）→ 丢弃
+            if cls.strip().lower() in _RELATION_FIELD_NAMES:
+                logger.warning("丢弃关系字段噪声实体类: class=%s text=%s", cls, text[:40])
                 continue
 
             if not cls or not text:
