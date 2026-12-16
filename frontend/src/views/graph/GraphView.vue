@@ -16,10 +16,10 @@
                 <div class="concept-head" @click="toggleConcept(c)">
                   <span class="concept-name">{{ c.type_name }}</span>
                   <span class="concept-code">{{ c.type_code }}</span>
-                  <el-icon class="concept-arrow"><ArrowRight v-if="activeConcept !== c.type_code" /><ArrowDown v-else /></el-icon>
+                  <el-icon class="concept-arrow"><ArrowRight v-if="activeConcept !== (c.type_name || c.type_code)" /><ArrowDown v-else /></el-icon>
                 </div>
                 <!-- 概念下实体列表 -->
-                <div v-if="activeConcept === c.type_code" class="entity-sub-list">
+                <div v-if="activeConcept === (c.type_name || c.type_code)" class="entity-sub-list">
                   <div class="sub-toolbar">
                     <el-input v-model="conceptEntityKeyword" placeholder="搜索实体" clearable size="small" @input="loadConceptEntities(1)" />
                   </div>
@@ -107,7 +107,72 @@
           <span>未知类型</span>
         </div>
       </div>
-      <div ref="dialogGraphRef" class="dialog-graph" v-loading="dialogLoading"></div>
+      <div class="dialog-body">
+        <div ref="dialogGraphRef" class="dialog-graph" v-loading="dialogLoading"></div>
+
+        <!-- 右侧编辑面板 -->
+        <div class="dialog-editor">
+          <div v-if="!selectedNodeId && !selectedRelId" class="editor-hint">
+            <EmptyState description="点击节点或连线进行编辑" :image-size="50" />
+          </div>
+
+          <!-- 实体编辑 -->
+          <template v-else-if="selectedNodeId">
+            <div class="editor-title">
+              实体编辑
+              <el-button size="small" type="primary" plain @click="clearSelection">取消选择</el-button>
+            </div>
+            <div v-if="selectedEntity" class="editor-block">
+              <div class="editor-label">名称</div>
+              <el-input v-model="entityEdit.name" size="small" placeholder="实体名称" />
+              <div class="editor-label">类型</div>
+              <el-tag size="small" type="info">{{ selectedEntity.type || '未知' }}</el-tag>
+              <div class="editor-label">属性</div>
+              <div v-for="(row, idx) in entityEdit.props" :key="idx" class="prop-row">
+                <el-input v-model="row.key" size="small" placeholder="属性名" style="width: 40%" />
+                <el-input v-model="row.value" size="small" placeholder="属性值" style="width: 46%" />
+                <el-button link type="danger" size="small" @click="entityEdit.props.splice(idx, 1)">删</el-button>
+              </div>
+              <el-button size="small" @click="entityEdit.props.push({ key: '', value: '' })">添加属性</el-button>
+              <div class="editor-actions">
+                <el-button type="primary" size="small" :loading="savingEntity" @click="saveEntityEdit">保存修改</el-button>
+                <el-button type="danger" size="small" :loading="deletingEntity" @click="deleteSelectedEntity">删除实体</el-button>
+              </div>
+
+              <!-- 该实体关系列表 -->
+              <div class="editor-label">关系（{{ entityRels.length }}）</div>
+              <div v-for="r in entityRels" :key="r.id" class="rel-row">
+                <span class="rel-text">{{ r.from === selectedNodeId ? r.relation + ' → ' + relTargetName(r) : relSourceName(r) + ' → ' + r.relation }}</span>
+                <el-button link type="danger" size="small" @click="deleteRelationById(r.id)">删</el-button>
+              </div>
+              <EmptyState v-if="!entityRels.length" description="暂无关系" :image-size="30" />
+
+              <!-- 添加关系 -->
+              <div class="editor-label">添加关系</div>
+              <el-select v-model="newRel.to" filterable size="small" placeholder="目标实体" style="width: 100%">
+                <el-option v-for="n in dialogNodesCache.filter(x => x.id !== selectedNodeId)" :key="n.id" :value="n.id" :label="n.name" />
+              </el-select>
+              <el-select v-model="newRel.relation" filterable size="small" placeholder="关系类型" style="width: 100%; margin-top: 6px">
+                <el-option v-for="rt in schemaRelationTypes" :key="rt.relation_name" :value="rt.relation_name" :label="rt.relation_name" />
+              </el-select>
+              <el-button type="primary" size="small" style="margin-top: 6px" :loading="addingRel" @click="addNewRelation">添加关系</el-button>
+            </div>
+          </template>
+
+          <!-- 关系编辑 -->
+          <template v-else>
+            <div class="editor-title">
+              关系编辑
+              <el-button size="small" type="primary" plain @click="clearSelection">取消选择</el-button>
+            </div>
+            <div v-if="selectedRel" class="editor-block">
+              <div class="editor-label">关系</div>
+              <div class="rel-detail">{{ relSourceName(selectedRel) }} → {{ selectedRel.relation }} → {{ relTargetName(selectedRel) }}</div>
+              <el-button type="danger" size="small" :loading="deletingRel" @click="deleteSelectedRelation">删除关系</el-button>
+            </div>
+          </template>
+        </div>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -116,15 +181,17 @@
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { Network, type Edge as VisEdge, type Node as VisNode, type Options as VisOptions } from 'vis-network/standalone'
 import { ArrowRight, ArrowDown, Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { getSchema } from '@/api/schema'
 import { listFiles } from '@/api/file'
-import { getConceptEntities, getTaskEntities, getNeo4jGraphByEntity, expandNeo4jEntity } from '@/api/graph'
+import { getConceptEntities, getTaskEntities, getNeo4jGraphByEntity, expandNeo4jEntity,
+  getNeo4jEntityDetail, updateNeo4jEntity, deleteNeo4jEntity, addNeo4jRelation, deleteNeo4jRelation } from '@/api/graph'
 import type { EntityTypeResp } from '@/types/schema'
 import type { FileListResp } from '@/types/file'
 import type { Neo4jNode, Neo4jRel, Neo4jGraphData } from '@/types/graph'
+import type { RelationTypeResp } from '@/types/schema'
 
 /* ---------- 概念维度 ---------- */
 const activePanels = ref<string[]>(['concept'])
@@ -155,11 +222,13 @@ function filterConcepts() {
 }
 
 function toggleConcept(c: EntityTypeResp) {
-  if (activeConcept.value === c.type_code) {
+  // 后端按 type_name（中文标签）查询 Neo4j 节点
+  const key = c.type_name || c.type_code || ''
+  if (activeConcept.value === key) {
     activeConcept.value = ''
     conceptEntities.value = []
   } else {
-    activeConcept.value = c.type_code || ''
+    activeConcept.value = key
     conceptEntityKeyword.value = ''
     conceptPage.value = 1
     loadConceptEntities(1)
@@ -237,6 +306,128 @@ const dialogLoading = ref(false)
 let dialogNetwork: Network | null = null
 const dialogNodesCache = ref<Neo4jNode[]>([])
 const dialogRelsCache = ref<Neo4jRel[]>([])
+
+/* ---------- 实体/关系编辑 ---------- */
+const selectedNodeId = ref('')
+const selectedRelId = ref('')
+const entityEdit = reactive<{ name: string; props: { key: string; value: string }[] }>({ name: '', props: [] })
+const newRel = reactive<{ to: string; relation: string }>({ to: '', relation: '' })
+const savingEntity = ref(false)
+const deletingEntity = ref(false)
+const deletingRel = ref(false)
+const addingRel = ref(false)
+const schemaRelationTypes = ref<RelationTypeResp[]>([])
+
+const selectedEntity = computed<Neo4jNode | null>(() =>
+  dialogNodesCache.value.find((n) => n.id === selectedNodeId.value) || null
+)
+const selectedRel = computed<Neo4jRel | null>(() =>
+  dialogRelsCache.value.find((r) => r.id === selectedRelId.value) || null
+)
+const entityRels = computed<Neo4jRel[]>(() =>
+  dialogRelsCache.value.filter((r) => r.from === selectedNodeId.value || r.to === selectedNodeId.value)
+)
+
+function relSourceName(r: Neo4jRel): string {
+  const n = dialogNodesCache.value.find((x) => x.id === r.from)
+  return n?.name || r.from
+}
+function relTargetName(r: Neo4jRel): string {
+  const n = dialogNodesCache.value.find((x) => x.id === r.to)
+  return n?.name || r.to
+}
+function clearSelection() {
+  selectedNodeId.value = ''
+  selectedRelId.value = ''
+}
+function selectNode(nodeId: string) {
+  clearSelection()
+  selectedNodeId.value = nodeId
+  const n = dialogNodesCache.value.find((x) => x.id === nodeId)
+  entityEdit.name = n?.name || ''
+  entityEdit.props = Object.entries(n?.props || {})
+    .filter(([k]) => !['entity_id', 'element_id'].includes(k))
+    .map(([key, value]) => ({ key, value: String(value ?? '') }))
+  newRel.to = ''
+  newRel.relation = ''
+  loadSchemaRelationTypes()
+}
+async function loadSchemaRelationTypes() {
+  if (schemaRelationTypes.value.length) return
+  try {
+    const res = await getSchema()
+    schemaRelationTypes.value = (res.relation_types || []) as RelationTypeResp[]
+  } catch { /* 已提示 */ }
+}
+async function saveEntityEdit() {
+  if (!selectedNodeId.value) return
+  const name = (entityEdit.name || '').trim()
+  if (!name) { ElMessage.warning('请输入实体名称'); return }
+  savingEntity.value = true
+  try {
+    const props: Record<string, unknown> = {}
+    entityEdit.props.forEach((r) => {
+      const k = (r.key || '').trim()
+      if (k) props[k] = r.value
+    })
+    await updateNeo4jEntity(selectedNodeId.value, { name, props })
+    ElMessage.success('实体已更新')
+    await refreshDialogGraph()
+  } catch { /* 已提示 */ } finally { savingEntity.value = false }
+}
+async function deleteSelectedEntity() {
+  if (!selectedNodeId.value) return
+  try {
+    await ElMessageBox.confirm('确认删除该实体及其所有关系吗？', '删除实体', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
+  deletingEntity.value = true
+  try {
+    await deleteNeo4jEntity(selectedNodeId.value)
+    ElMessage.success('实体已删除')
+    clearSelection()
+    await refreshDialogGraph()
+  } catch { /* 已提示 */ } finally { deletingEntity.value = false }
+}
+async function deleteRelationById(relId: string) {
+  try {
+    await ElMessageBox.confirm('确认删除该关系吗？', '删除关系', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
+  deletingRel.value = true
+  try {
+    await deleteNeo4jRelation(relId)
+    ElMessage.success('关系已删除')
+    selectedRelId.value = ''
+    await refreshDialogGraph()
+  } catch { /* 已提示 */ } finally { deletingRel.value = false }
+}
+async function deleteSelectedRelation() {
+  if (!selectedRelId.value) return
+  await deleteRelationById(selectedRelId.value)
+}
+async function addNewRelation() {
+  if (!selectedNodeId.value) return
+  if (!newRel.to || !newRel.relation) { ElMessage.warning('请选择目标实体和关系类型'); return }
+  addingRel.value = true
+  try {
+    await addNeo4jRelation(selectedNodeId.value, newRel.relation, newRel.to)
+    ElMessage.success('关系已添加')
+    newRel.to = ''
+    newRel.relation = ''
+    await refreshDialogGraph()
+  } catch { /* 已提示 */ } finally { addingRel.value = false }
+}
+/** 刷新当前中心实体两层拓扑 */
+async function refreshDialogGraph() {
+  const center = dialogNodesCache.value[0]
+  if (!center) return
+  dialogLoading.value = true
+  try {
+    dialogNodesCache.value = []
+    dialogRelsCache.value = []
+    const data = await getNeo4jGraphByEntity(center.id, 2)
+    applyDialogData(data, false)
+  } catch { /* 已提示 */ } finally { dialogLoading.value = false }
+}
 
 const PALETTE = ['#5B8FF9', '#61DDAA', '#65789B', '#F6BD16', '#7262FD', '#78D3F8', '#9661BC', '#F6903D', '#008685', '#F08BB4']
 const tagColorMap = new Map<string, string>()
@@ -358,6 +549,21 @@ async function renderDialogGraph(nodes: Neo4jNode[], rels: Neo4jRel[]) {
       dialogNetwork.on('doubleClick', (params) => {
         if (params.nodes && params.nodes.length) {
           expandDialogEntity(String(params.nodes[0]))
+        }
+      })
+      dialogNetwork.on('click', (params) => {
+        if (params.nodes && params.nodes.length) {
+          selectNode(String(params.nodes[0]))
+        } else if (params.edges && params.edges.length) {
+          // 边 id 形如 ex{i}-{relId}，取最后一个 '-' 后段作为 relId
+          const edgeId = String(params.edges[0])
+          const idx = edgeId.lastIndexOf('-')
+          const relId = idx >= 0 ? edgeId.slice(idx + 1) : edgeId
+          const rel = dialogRelsCache.value.find((r) => r.id === relId)
+          if (rel) {
+            clearSelection()
+            selectedRelId.value = rel.id
+          }
         }
       })
       dialogNetwork.on('dragEnd', () => dialogNetwork?.redraw())
@@ -528,10 +734,79 @@ onUnmounted(() => {
   height: 10px;
   border-radius: 50%;
 }
+.dialog-body {
+  display: flex;
+  gap: 12px;
+}
 .dialog-graph {
+  flex: 1;
   height: 65vh;
   border: 1px solid #ebeef5;
   border-radius: 6px;
   background: #fafbfc;
+}
+.dialog-editor {
+  width: 340px;
+  flex-shrink: 0;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 12px;
+  max-height: 65vh;
+  overflow-y: auto;
+}
+.editor-hint {
+  padding: 40px 0;
+  text-align: center;
+  color: #909399;
+  font-size: 13px;
+}
+.editor-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.editor-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.editor-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #606266;
+  margin-top: 8px;
+}
+.prop-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.editor-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.rel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 3px 0;
+  border-bottom: 1px dashed #f0f0f0;
+}
+.rel-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #303133;
+}
+.rel-detail {
+  font-size: 13px;
+  color: #303133;
+  padding: 6px 0;
 }
 </style>

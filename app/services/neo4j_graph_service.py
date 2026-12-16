@@ -371,4 +371,143 @@ class Neo4jGraphService:
         }
 
 
+    # ---------------- 实体 / 关系编辑（Neo4j 写操作） ----------------
+
+    def get_entity_detail(self, entity_id: str, depth: int = 1, limit: int = 200) -> dict[str, Any]:
+        """返回实体节点全属性 + 1 跳关系（用于编辑面板）。"""
+        detail = self.graph_by_entity(entity_id, depth=depth, limit=limit)
+        # 定位当前实体节点属性
+        cypher = (
+            "MATCH (n) WHERE n.entity_id = $id OR elementId(n) = $id "
+            "RETURN n LIMIT 1"
+        )
+        try:
+            rows = self.client.execute_read_raw(cypher, {"id": entity_id})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("查询实体详情失败: %s", exc)
+            return {**detail, "props": {}, "element_id": ""}
+        props: dict[str, Any] = {}
+        element_id = ""
+        if rows:
+            node = rows[0].get("n")
+            if node is not None:
+                element_id = str(node.element_id)
+                props = {
+                    k: v for k, v in node.items()
+                    if isinstance(v, (str, int, float, bool)) and k != "entity_id"
+                }
+        detail["props"] = props
+        detail["element_id"] = element_id
+        return detail
+
+    def update_entity_node(
+        self,
+        entity_id: str,
+        name: str | None = None,
+        props: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """修改实体名称与属性（Neo4j 节点）。name 变化时同步 rel_type 属性（若它是关系端点）。"""
+        entity_id = str(entity_id or "").strip()
+        if not entity_id:
+            raise InvalidParamsError("entity_id 不能为空")
+        if name is not None:
+            name = name.strip()
+            if not name:
+                raise InvalidParamsError("实体名称不能为空")
+        setters: list[str] = []
+        params: dict[str, Any] = {}
+        if name is not None:
+            setters.append("n.name = $name")
+            params["name"] = name
+        for k, v in (props or {}).items():
+            if not k or k in ("entity_id", "element_id"):
+                continue
+            safe_key = k.replace("`", "")
+            setters.append(f"n.`{safe_key}` = $prop_{safe_key}")
+            params[f"prop_{safe_key}"] = v
+        if not setters:
+            raise InvalidParamsError("至少提供一个修改字段（name 或 props）")
+        cypher = (
+            "MATCH (n) WHERE n.entity_id = $id OR elementId(n) = $id "
+            "SET " + ", ".join(setters) + " RETURN n.entity_id AS eid"
+        )
+        params["id"] = entity_id
+        try:
+            rows = self.client.execute_write(cypher, params)
+            if not rows:
+                raise InvalidParamsError(f"实体不存在: {entity_id}")
+            return {"updated": True, "entity_id": entity_id}
+        except InvalidParamsError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("更新 Neo4j 实体失败: %s", exc)
+            raise InvalidParamsError(f"更新 Neo4j 实体失败: {exc}") from exc
+
+    def delete_entity_node(self, entity_id: str) -> dict[str, Any]:
+        """删除实体节点及其所有关系（DETACH DELETE）。"""
+        entity_id = str(entity_id or "").strip()
+        if not entity_id:
+            raise InvalidParamsError("entity_id 不能为空")
+        cypher = (
+            "MATCH (n) WHERE n.entity_id = $id OR elementId(n) = $id "
+            "DETACH DELETE n RETURN count(*) AS deleted"
+        )
+        try:
+            rows = self.client.execute_write(cypher, {"id": entity_id})
+            deleted = int(rows[0]["deleted"]) if rows else 0
+            if not deleted:
+                raise InvalidParamsError(f"实体不存在: {entity_id}")
+            return {"deleted": True, "entity_id": entity_id, "count": deleted}
+        except InvalidParamsError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("删除 Neo4j 实体失败: %s", exc)
+            raise InvalidParamsError(f"删除 Neo4j 实体失败: {exc}") from exc
+
+    def create_relation(self, from_id: str, relation: str, to_id: str) -> dict[str, Any]:
+        """添加关系：relationship type = 关系名（rel_type 属性同步）。"""
+        from_id = str(from_id or "").strip()
+        to_id = str(to_id or "").strip()
+        relation = str(relation or "").strip()
+        if not from_id or not to_id or not relation:
+            raise InvalidParamsError("from / relation / to 均不能为空")
+        safe_type = "`" + relation.replace("`", "") + "`"
+        cypher = (
+            "MATCH (s) WHERE s.entity_id = $from_id OR elementId(s) = $from_id "
+            "MATCH (o) WHERE o.entity_id = $to_id OR elementId(o) = $to_id "
+            f"MERGE (s)-[r:{safe_type} {{rel_type: $relation}}]->(o) "
+            "ON CREATE SET r.created_at = datetime() "
+            "RETURN elementId(r) AS rid"
+        )
+        try:
+            rows = self.client.execute_write(cypher, {
+                "from_id": from_id, "to_id": to_id, "relation": relation,
+            })
+            return {"created": True, "relation_id": rows[0]["rid"] if rows else ""}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("创建 Neo4j 关系失败: %s", exc)
+            raise InvalidParamsError(f"创建 Neo4j 关系失败: {exc}") from exc
+
+    def delete_relation(self, relation_element_id: str) -> dict[str, Any]:
+        """删除关系（按 elementId）。"""
+        relation_element_id = str(relation_element_id or "").strip()
+        if not relation_element_id:
+            raise InvalidParamsError("relation_element_id 不能为空")
+        cypher = (
+            "MATCH ()-[r]->() WHERE elementId(r) = $rid "
+            "DELETE r RETURN count(*) AS deleted"
+        )
+        try:
+            rows = self.client.execute_write(cypher, {"rid": relation_element_id})
+            deleted = int(rows[0]["deleted"]) if rows else 0
+            if not deleted:
+                raise InvalidParamsError(f"关系不存在: {relation_element_id}")
+            return {"deleted": True, "relation_id": relation_element_id, "count": deleted}
+        except InvalidParamsError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("删除 Neo4j 关系失败: %s", exc)
+            raise InvalidParamsError(f"删除 Neo4j 关系失败: {exc}") from exc
+
+
 neo4j_graph_service: Neo4jGraphService = Neo4jGraphService()

@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Body
 
 from app.core.response import ApiResponse
 from app.services.neo4j_graph_service import Neo4jGraphService
@@ -102,3 +104,47 @@ def expand_entity(
 ) -> ApiResponse[dict]:
     """双击下钻：返回指定实体 1 跳邻域（增量）。"""
     return ApiResponse.ok(_service().expand_entity(entity_id, limit=limit))
+
+
+@router.get("/entities/{entity_id}", response_model=ApiResponse[dict])
+def get_entity_detail(
+    entity_id: str,
+) -> ApiResponse[dict]:
+    """实体详情（节点属性 + 1 跳关系），供编辑面板。"""
+    return ApiResponse.ok(_service().get_entity_detail(entity_id))
+
+
+@router.put("/entities/{entity_id}", response_model=ApiResponse[dict])
+def update_entity_node(
+    entity_id: str,
+    name: Annotated[str | None, Body(embed=True)] = None,
+    props: Annotated[dict | None, Body(embed=True)] = None,
+) -> ApiResponse[dict]:
+    """修改实体名称与属性。"""
+    return ApiResponse.ok(_service().update_entity_node(entity_id, name=name, props=props))
+
+
+@router.delete("/entities/{entity_id}", response_model=ApiResponse[dict])
+def delete_entity_node(
+    entity_id: str,
+) -> ApiResponse[dict]:
+    """删除实体及其所有关系（DETACH DELETE）。"""
+    return ApiResponse.ok(_service().delete_entity_node(entity_id))
+
+
+@router.post("/entities/{from_id}/relations", response_model=ApiResponse[dict])
+def create_entity_relation(
+    from_id: str,
+    relation: Annotated[str, Body(embed=True)],
+    to: Annotated[str, Body(embed=True)],
+) -> ApiResponse[dict]:
+    """添加关系（from 实体 → relation → to 实体）。"""
+    return ApiResponse.ok(_service().create_relation(from_id, relation, to))
+
+
+@router.delete("/relations/{relation_element_id}", response_model=ApiResponse[dict])
+def delete_entity_relation(
+    relation_element_id: str,
+) -> ApiResponse[dict]:
+    """删除关系（按 elementId）。"""
+    return ApiResponse.ok(_service().delete_relation(relation_element_id))

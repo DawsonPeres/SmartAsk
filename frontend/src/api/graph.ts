@@ -1,5 +1,5 @@
 /** 知识图谱接口：/knowledge 与 /documents/{docId}/entity-links */
-import { get, post } from './http'
+import { get, post, put, del } from './http'
 import type { PageData } from '@/types/common'
 import type {
   EntityGraphData,
@@ -16,6 +16,8 @@ import type {
   RerankResp,
   VectorSearchReq,
   VectorSearchResp,
+  Neo4jNode,
+  Neo4jRel,
 } from '@/types/graph'
 
 export function listKnowledge(page = 1, pageSize = 100) {
@@ -90,4 +92,24 @@ export function getConceptEntities(typeName: string, keyword?: string, page = 1,
 
 export function getTaskEntities(fileId: string, keyword?: string, page = 1, pageSize = 50) {
   return get<Neo4jSearchResp & { file_name?: string | null }>('/knowledge/graph/neo4j/task-entities', { file_id: fileId, keyword, page, page_size: pageSize })
+}
+
+export function getNeo4jEntityDetail(entityId: string) {
+  return get<{ entities: Neo4jNode[]; relations: Neo4jRel[]; props?: Record<string, unknown>; element_id?: string }>(`/knowledge/graph/neo4j/entities/${entityId}`)
+}
+
+export function updateNeo4jEntity(entityId: string, data: { name?: string | null; props?: Record<string, unknown> | null }) {
+  return put<{ updated: boolean; entity_id: string }>(`/knowledge/graph/neo4j/entities/${entityId}`, data)
+}
+
+export function deleteNeo4jEntity(entityId: string) {
+  return del<{ deleted: boolean; entity_id: string }>(`/knowledge/graph/neo4j/entities/${entityId}`)
+}
+
+export function addNeo4jRelation(fromId: string, relation: string, to: string) {
+  return post<{ created: boolean; relation_id: string }>(`/knowledge/graph/neo4j/entities/${fromId}/relations`, { relation, to })
+}
+
+export function deleteNeo4jRelation(relationElementId: string) {
+  return del<{ deleted: boolean; relation_id: string }>(`/knowledge/graph/neo4j/relations/${relationElementId}`)
 }
