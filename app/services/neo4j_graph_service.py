@@ -398,6 +398,39 @@ class Neo4jGraphService:
                 }
         detail["props"] = props
         detail["element_id"] = element_id
+        # 顶层 name/type 从节点 props 取（若 graph_by_entity 未填充）
+        if not detail.get("name"):
+            detail["name"] = props.get("name") or ""
+        if not detail.get("type"):
+            detail["type"] = props.get("type")
+        # 属性归一：Neo4j 节点 attributes 为 JSON 字符串（attr_name → value），归一为 [{name, value}]
+        attrs_raw = props.get("attributes")
+        attributes: list[dict[str, Any]] = []
+        if isinstance(attrs_raw, str):
+            try:
+                import json
+                attrs_dict = json.loads(attrs_raw)
+            except Exception:  # noqa: BLE001
+                attrs_dict = {}
+            if isinstance(attrs_dict, dict):
+                attributes = [
+                    {"name": str(k), "value": str(v), "type": None}
+                    for k, v in attrs_dict.items() if str(k) and v is not None
+                ]
+        elif isinstance(attrs_raw, dict):
+            attributes = [
+                {"name": str(k), "value": str(v), "type": None}
+                for k, v in attrs_raw.items() if str(k) and v is not None
+            ]
+        elif isinstance(attrs_raw, list):
+            for item in attrs_raw:
+                if isinstance(item, dict) and item.get("name"):
+                    attributes.append({
+                        "name": str(item.get("name")),
+                        "value": str(item.get("value") or ""),
+                        "type": item.get("type"),
+                    })
+        detail["attributes"] = attributes
         return detail
 
     def update_entity_node(

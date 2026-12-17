@@ -111,6 +111,10 @@ class LangExtractClient:
             },
         )
         try:
+            logger.info("调用 langextract 抽取: %s", text[:100])
+            logger.info("调用 langextract 抽取-prompt_description: %s", prompt_description)
+            logger.info("调用 langextract 抽取-examples: %s", examples)
+            logger.info("调用 langextract 抽取-output_schema: %s", output_schema)
             result = lx.extract(
                 text_or_documents=text,
                 prompt_description=prompt_description,
@@ -121,6 +125,7 @@ class LangExtractClient:
                 extraction_passes=extraction_passes,
                 max_workers=max_workers,
             )
+            logger.info("langextract 抽取结果: %s", result)
             return self._to_smartask_result(result)
         except SmartAskError:
             raise

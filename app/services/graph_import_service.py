@@ -583,9 +583,11 @@ class GraphImportService:
         return 1
 
     def _update_entity_attributes(self, e: FileExtractionEntity, attr_names: list[str]) -> int:
-        """将抽取属性同步到 Neo4j 实体节点（attr_name → 属性键）。"""
-        if not attr_names:
-            return 0
+        """将抽取属性同步到 Neo4j 实体节点（attr_name → 属性键）。
+
+        attr_names 为空表示全量同步该实体所有属性（审核通过后 MySQL 会清空，
+        属性必须完整写入 Neo4j 节点）。
+        """
         attrs = list(self.db.scalars(
             select(FileExtractionAttribute).where(FileExtractionAttribute.entity_id == e.entity_id)
         ).all())
@@ -599,7 +601,12 @@ class GraphImportService:
         attr_dict: dict[str, str] = {
             a.attr_name: a.attr_value for a in attrs if (not attr_names or a.attr_name in attr_names)
         }
-        self.client.execute_write(cypher, {"entity_id": e.entity_id, "attrs": attr_dict})
+        # Neo4j 属性不支持 Map 值 → 序列化为 JSON 字符串存储
+        import json
+        self.client.execute_write(cypher, {
+            "entity_id": e.entity_id,
+            "attrs": json.dumps(attr_dict, ensure_ascii=False),
+        })
         return 1
 
     def _import_relations(self, file_id: str, relations: list[FileExtractionRelation],

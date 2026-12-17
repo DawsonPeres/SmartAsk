@@ -284,6 +284,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { listProcessTasks } from '@/api/process'
 import { listEntities, getEntityDetail, listRelations, deleteRelation, deleteEntity, getConflictsV2, resolveConflict, approveExtraction, updateEntityAttributes, updateRelation, updateEntity } from '@/api/extraction'
+import { getTaskEntities, getNeo4jGraphByTask, getNeo4jEntityDetail, updateNeo4jEntity, deleteNeo4jEntity, addNeo4jRelation, deleteNeo4jRelation } from '@/api/graph'
 import { getSchema } from '@/api/schema'
 import type { EntityTypeResp, AttributeDef, RelationTypeResp } from '@/types/schema'
 import type { ProcessTaskResp } from '@/types/process'
@@ -397,6 +398,20 @@ let entityNetwork: Network | null = null
 let allNetwork: Network | null = null
 
 const isReadonly = computed(() => currentTask.value?.status === 'imported')
+const isImported = computed(() => currentTask.value?.status === 'imported')
+
+/** 将 Neo4j 实体详情（{name,type,attributes,relations,props}）适配为前端 EntityDetailResp 结构 */
+function neo4jDetailToEntityDetail(d: any): EntityDetailResp {
+  return {
+    entity_id: (d.props && d.props.entity_id) || d.id || '',
+    name: d.name || (d.props && d.props.name) || '',
+    tag: d.type || (d.props && d.props.type) || '',
+    synonyms: (d.props && d.props.synonyms) || [],
+    attributes: d.attributes || [],
+    relations: d.relations || [],
+    conflict_status: 'none',
+  }
+}
 const detailTitle = computed(() => `抽取审核：${currentTask.value?.task_name || ''}`)
 
 const groupedEntities = computed(() => {
@@ -485,9 +500,24 @@ async function loadEntities() {
   if (!docId.value) return
   entityLoading.value = true
   try {
-    const res = await listEntities(docId.value, 1, 100)
-    entities.value = res.items || []
-    stats.entities = res.total || entities.value.length
+    if (isImported.value) {
+      // 已入库：数据源为 Neo4j（MySQL 已清空）
+      const res = await getTaskEntities(docId.value, undefined, 1, 100)
+      entities.value = (res.items || []).map((n) => ({
+        entity_id: n.id,
+        entity_name: n.name,
+        tag: n.type || n.type || '',
+        synonyms: [],
+        disambiguation: null,
+        conflict_status: 'none',
+        conflict_with: null,
+      }))
+      stats.entities = res.total || entities.value.length
+    } else {
+      const res = await listEntities(docId.value, 1, 100)
+      entities.value = res.items || []
+      stats.entities = res.total || entities.value.length
+    }
     if (entities.value.length) selectEntity(entities.value[0])
   } finally {
     entityLoading.value = false
@@ -499,7 +529,9 @@ async function selectEntity(item: EntityItem) {
   attrEditing.value = false
   attrDraft.value = []
   try {
-    const detail = await getEntityDetail(docId.value, item.entity_id)
+    const detail = isImported.value
+      ? neo4jDetailToEntityDetail(await getNeo4jEntityDetail(item.entity_id))
+      : await getEntityDetail(docId.value, item.entity_id)
     // 不把 activeEntity 置空：避免 v-else 分支卸载重建容器 DOM（旧 Network 指向废弃 canvas 导致空白）
     // 切换实体时销毁旧 entityNetwork，下一次 renderEntityGraph 用新容器重建
     if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
@@ -551,7 +583,16 @@ async function saveAttrs() {
     const payload = attrDraft.value
       .map((r) => ({ name: (r.name || '').trim(), value: (r.value || '').trim(), type: r.type || null }))
       .filter((r) => r.name)
-    const detail = await updateEntityAttributes(docId.value, activeEntity.value.entity_id, payload)
+    let detail
+    if (isImported.value) {
+      // 已入库：属性写入 Neo4j 节点 attributes（JSON 字符串）
+      const attrsDict: Record<string, string> = {}
+      payload.forEach((r) => { if (r.name) attrsDict[r.name] = r.value })
+      await updateNeo4jEntity(activeEntity.value.entity_id, { props: { attributes: JSON.stringify(attrsDict) } })
+      detail = neo4jDetailToEntityDetail(await getNeo4jEntityDetail(activeEntity.value.entity_id))
+    } else {
+      detail = await updateEntityAttributes(docId.value, activeEntity.value.entity_id, payload)
+    }
     activeEntity.value = detail
     attrEditing.value = false
     ElMessage.success('属性已保存')
@@ -614,13 +655,34 @@ async function loadRelations() {
   if (!docId.value) return
   relationLoading.value = true
   try {
-    const res = await listRelations(docId.value, 1, 100)
-    relations.value = res.items || []
-    stats.relations = res.total || relations.value.length
+    if (isImported.value) {
+      // 已入库：关系数据源为 Neo4j（by-task 子图）
+      const data = await getNeo4jGraphByTask(docId.value, 500)
+      relations.value = (data.relations || []).map((r) => ({
+        relation_id: r.id,
+        relation_from: r.from,
+        relation_from_name: nodeName(r.from),
+        relation_to: r.to,
+        relation_to_name: nodeName(r.to),
+        relation_type: r.relation,
+        relation_name: r.relation,
+      }))
+      stats.relations = relations.value.length
+    } else {
+      const res = await listRelations(docId.value, 1, 100)
+      relations.value = res.items || []
+      stats.relations = res.total || relations.value.length
+    }
     await renderAllGraph()
   } finally {
     relationLoading.value = false
   }
+}
+
+/** 已入库模式下从 nodes 缓存取节点名（Neo4j 关系只有 id） */
+function nodeName(id: string): string {
+  const n = entities.value.find((e) => e.entity_id === id)
+  return n?.entity_name || id
 }
 
 async function renderAllGraph() {
@@ -728,17 +790,25 @@ async function submitRelationEdit() {
   }
   relEditSaving.value = true
   try {
-    await updateRelation(docId.value, relEditForm.relation_id, {
-      from: relEditForm.from,
-      relation: relEditForm.relation,
-      to: relEditForm.to,
-    })
+    if (isImported.value) {
+      // 已入库：Neo4j 无关系更新接口 → 删除旧关系 + 添加新关系
+      await deleteNeo4jRelation(relEditForm.relation_id)
+      await addNeo4jRelation(relEditForm.from, relEditForm.relation, relEditForm.to)
+    } else {
+      await updateRelation(docId.value, relEditForm.relation_id, {
+        from: relEditForm.from,
+        relation: relEditForm.relation,
+        to: relEditForm.to,
+      })
+    }
     ElMessage.success('关系已更新')
     relEditVisible.value = false
     await loadRelations()           // 重拉关系 → renderAllGraph（全任务图）+ activeEntityRelations
     // 重新拉当前实体详情（relations 已变）→ 重渲染实体拓扑图
     if (activeEntity.value) {
-      const fresh = await getEntityDetail(docId.value, activeEntity.value.entity_id)
+      const fresh = isImported.value
+        ? neo4jDetailToEntityDetail(await getNeo4jEntityDetail(activeEntity.value.entity_id))
+        : await getEntityDetail(docId.value, activeEntity.value.entity_id)
       if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
       activeEntity.value = fresh
       await renderEntityGraph(fresh)
@@ -754,11 +824,17 @@ async function removeRelation(row: RelationItem) {
     await ElMessageBox.confirm('确认删除该关系吗？', '删除关系', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
   } catch { return }
   try {
-    await deleteRelation(docId.value, row.relation_id)
+    if (isImported.value) {
+      await deleteNeo4jRelation(row.relation_id)
+    } else {
+      await deleteRelation(docId.value, row.relation_id)
+    }
     ElMessage.success('关系已删除')
     await loadRelations()
     if (activeEntity.value) {
-      const fresh = await getEntityDetail(docId.value, activeEntity.value.entity_id)
+      const fresh = isImported.value
+        ? neo4jDetailToEntityDetail(await getNeo4jEntityDetail(activeEntity.value.entity_id))
+        : await getEntityDetail(docId.value, activeEntity.value.entity_id)
       if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
       activeEntity.value = fresh
       await renderEntityGraph(fresh)
@@ -793,15 +869,24 @@ async function submitRename() {
   }
   renamingEntity.value = true
   try {
-    const detail = await updateEntity(docId.value, activeEntity.value.entity_id, { entity_name: newName })
-    // 后端已同步关系表的 relation_from_name / relation_to_name
+    let detail
+    if (isImported.value) {
+      // 已入库：直接改 Neo4j 节点 name
+      await updateNeo4jEntity(activeEntity.value.entity_id, { name: newName })
+      detail = neo4jDetailToEntityDetail(await getNeo4jEntityDetail(activeEntity.value.entity_id))
+    } else {
+      detail = await updateEntity(docId.value, activeEntity.value.entity_id, { entity_name: newName })
+      // 后端已同步关系表的 relation_from_name / relation_to_name
+    }
     activeEntity.value = detail
     renameVisible.value = false
     // 刷新实体列表 + 关系列表（关系 *_name 已更新）→ 拓扑图同步
     await loadEntities()
     await loadRelations()
     if (activeEntity.value) {
-      const fresh = await getEntityDetail(docId.value, activeEntity.value.entity_id)
+      const fresh = isImported.value
+        ? neo4jDetailToEntityDetail(await getNeo4jEntityDetail(activeEntity.value.entity_id))
+        : await getEntityDetail(docId.value, activeEntity.value.entity_id)
       if (entityNetwork) { entityNetwork.destroy(); entityNetwork = null }
       activeEntity.value = fresh
       await renderEntityGraph(fresh)
@@ -821,7 +906,11 @@ async function removeEntity() {
   } catch { return }
   deletingEntity.value = true
   try {
-    await deleteEntity(docId.value, activeEntity.value.entity_id)
+    if (isImported.value) {
+      await deleteNeo4jEntity(activeEntity.value.entity_id)
+    } else {
+      await deleteEntity(docId.value, activeEntity.value.entity_id)
+    }
     ElMessage.success('实体已删除')
     activeEntity.value = null
     activeEntityId.value = ''

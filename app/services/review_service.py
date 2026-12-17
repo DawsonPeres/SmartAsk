@@ -155,8 +155,12 @@ class ReviewService:
             logger.info("[审核] 文件 %s 抽取审核通过，开始入 Neo4j", file_id)
             GraphImportService().import_by_template(file_id)
             logger.info("[审核] 文件 %s Neo4j 入库完成", file_id)
+            # 入 Neo4j 成功后清空 MySQL 抽取数据（后续以 Neo4j 为数据源）
+            from app.services.extract_service import ExtractService
+            ExtractService()._clear_extraction(file_id)
+            logger.info("[审核] 文件 %s MySQL 抽取数据已清空（后续查询 Neo4j）", file_id)
         except Exception as exc:  # noqa: BLE001 - 入库失败不阻断审核状态
-            logger.error("[审核] 文件 %s Neo4j 入库失败: %s", file_id, exc)
+            logger.error("[审核] 文件 %s Neo4j 入库失败（保留 MySQL 数据）: %s", file_id, exc)
         # 更新抽取任务状态
         self._update_extract_task_status(file_id, "imported", "抽取审核通过，已入库")
 
